@@ -1,0 +1,384 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const { EventEmitter } = require('events');
+const { runGit } = require('./cli');
+const {
+  LOG_SEP,
+  parseStatusPorcelainV2,
+  parseLogWithGraph,
+  parseRefs,
+  parseStashList,
+  parseNameStatus,
+  parseBlamePorcelain,
+  parseUnifiedDiffHunks,
+  parseWorktrees,
+  parseRemotes,
+} = require('./parsers');
+const { getConfig, normalizeRel } = require('../util');
+
+const LOG_FORMAT = '%x1e%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%cn%x1f%ce%x1f%cI%x1f%D%x1f%s';
+
+function resolveGitDir(repoRoot) {
+  const dotGit = path.join(repoRoot, '.git');
+  try {
+    const st = fs.statSync(dotGit);
+    if (st.isDirectory()) return dotGit;
+    if (st.isFile()) {
+      const txt = fs.readFileSync(dotGit, 'utf8').trim();
+      const m = txt.match(/^gitdir:\s*(.+)$/i);
+      if (m) return path.resolve(repoRoot, m[1].trim());
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function detectOperation(gitDir) {
+  if (!gitDir) return 'none';
+  if (fs.existsSync(path.join(gitDir, 'rebase-merge')) || fs.existsSync(path.join(gitDir, 'rebase-apply'))) {
+    return 'rebase';
+  }
+  if (fs.existsSync(path.join(gitDir, 'MERGE_HEAD'))) return 'merge';
+  if (fs.existsSync(path.join(gitDir, 'CHERRY_PICK_HEAD'))) return 'cherry-pick';
+  if (fs.existsSync(path.join(gitDir, 'REVERT_HEAD'))) return 'revert';
+  if (fs.existsSync(path.join(gitDir, 'BISECT_LOG'))) return 'bisect';
+  return 'none';
+}
+
+class Repo extends EventEmitter {
+  constructor(root) {
+    super();
+    this.root = root;
+    this.name = path.basename(root);
+    this.gitDir = resolveGitDir(root);
+    this.disposed = false;
+
+    this.state = {
+      branch: '',
+      headOid: '',
+      upstream: '',
+      ahead: 0,
+      behind: 0,
+      detached: false,
+      operation: 'none',
+      entries: [],
+      refs: { local: [], remote: [], tags: [] },
+      stashes: [],
+      conflictedCount: 0,
+    };
+
+    // Single-flight + trailing refresh
+    this._refreshing = null;
+    this._pendingRefresh = false;
+
+    // Immutable SHA caches
+    this._commitFilesCache = new Map();
+    this._commitBodyCache = new Map();
+    this._moduleCache = new Map();
+  }
+
+  dispose() {
+    this.disposed = true;
+    this.removeAllListeners();
+  }
+
+  async refresh(opts = {}) {
+    if (this.disposed) return this.state;
+    if (this._refreshing) {
+      this._pendingRefresh = true;
+      return this._refreshing;
+    }
+    this._refreshing = this._doRefresh(opts).finally(() => {
+      this._refreshing = null;
+      if (this._pendingRefresh && !this.disposed) {
+        this._pendingRefresh = false;
+        this.refresh(opts).catch(() => {});
+      }
+    });
+    return this._refreshing;
+  }
+
+  async _doRefresh(opts = {}) {
+    if (this.disposed || !fs.existsSync(this.root)) return this.state;
+    const showIgnored = opts.showIgnored ?? getConfig('showIgnored', false);
+    const includeUntracked = opts.includeUntracked ?? getConfig('includeUntracked', true);
+
+    const statusArgs = ['status', '--porcelain=v2', '--branch'];
+    statusArgs.push(includeUntracked ? '-uall' : '-uno');
+    if (showIgnored) statusArgs.push('--ignored=matching');
+
+    const [statusRes, refs, stashes] = await Promise.all([
+      runGit(this.root, statusArgs),
+      opts.skipRefs ? Promise.resolve(this.state.refs) : this.getRefs().catch(() => this.state.refs),
+      opts.skipStashes ? Promise.resolve(this.state.stashes) : this.getStashes().catch(() => this.state.stashes),
+    ]);
+
+    if (this.disposed) return this.state;
+
+    const parsed = parseStatusPorcelainV2(statusRes.stdout);
+    const operation = detectOperation(this.gitDir);
+    const conflictedCount = parsed.entries.filter((e) => e.conflicted).length;
+
+    const prevHead = this.state.headOid;
+    const prevBranch = this.state.branch;
+
+    this.state = {
+      ...parsed,
+      operation,
+      refs,
+      stashes,
+      conflictedCount,
+    };
+
+    this.emit('change', {
+      repo: this,
+      headChanged: prevHead !== this.state.headOid || prevBranch !== this.state.branch,
+    });
+    return this.state;
+  }
+
+  async getRefs() {
+    const sortMode = getConfig('branchSort', 'committerdate');
+    const sortFlag = sortMode === 'refname' ? '--sort=refname' : '--sort=-committerdate';
+    const fmt = [
+      '%(refname)',
+      '%(refname:short)',
+      '%(objectname)',
+      '%(upstream:short)',
+      '%(upstream:track)',
+      '%(HEAD)',
+      '%(committerdate:iso-strict)',
+      '%(subject)',
+    ].join(LOG_SEP);
+    const res = await runGit(this.root, ['for-each-ref', sortFlag, `--format=${fmt}`, 'refs/heads', 'refs/remotes', 'refs/tags']);
+    return parseRefs(res.stdout);
+  }
+
+  async getStashes() {
+    const fmt = ['%gd', '%H', '%aI', '%gs'].join(LOG_SEP);
+    const res = await runGit(this.root, ['stash', 'list', `--format=${fmt}`], { allowNonZero: true });
+    return parseStashList(res.stdout);
+  }
+
+  async getStashFiles(stashRef) {
+    const res = await runGit(this.root, ['stash', 'show', '--name-status', '--include-untracked', stashRef], { allowNonZero: true });
+    return parseNameStatus(res.stdout);
+  }
+
+  async getLog(filter = {}) {
+    const maxCount = filter.maxCount || getConfig('maxHistoryItems', 300);
+    const skip = filter.skip || 0;
+    const useGraph = filter.graph ?? getConfig('logGraph', true);
+
+    // Check if search text is a direct commit SHA
+    const text = (filter.text || '').trim();
+    if (/^[0-9a-f]{7,40}$/i.test(text)) {
+      const check = await runGit(this.root, ['rev-parse', '--verify', `${text}^{commit}`], { allowNonZero: true });
+      if (check.code === 0) {
+        const res = await runGit(this.root, ['log', '--no-walk', `--format=${LOG_FORMAT}`, check.stdout.trim()]);
+        return parseLogWithGraph(res.stdout);
+      }
+    }
+
+    const args = ['log', `--max-count=${maxCount}`, `--skip=${skip}`, `--format=${LOG_FORMAT}`];
+    if (useGraph && !filter.filePath) args.push('--graph');
+
+    if (filter.branch === '__ALL__') {
+      args.push('--all');
+    } else if (filter.branch && filter.branch !== '__CURRENT__') {
+      args.push(filter.branch);
+    }
+
+    if (filter.noMerges) args.push('--no-merges');
+    if (filter.author) args.push(`--author=${filter.author}`);
+    if (filter.since) args.push(`--since=${filter.since}`);
+    if (filter.until) args.push(`--until=${filter.until.length === 10 ? `${filter.until} 23:59:59` : filter.until}`);
+
+    if (text) {
+      if (filter.regex) args.push('-E');
+      else args.push('-F');
+      if (!filter.matchCase) args.push('--regexp-ignore-case');
+      args.push(`--grep=${text}`);
+    }
+
+    if (filter.filePath) {
+      args.push('--follow', '--', normalizeRel(filter.filePath));
+    } else if (filter.paths) {
+      const list = Array.isArray(filter.paths) ? filter.paths : String(filter.paths).split(/\s+/).filter(Boolean);
+      if (list.length) args.push('--', ...list.map(normalizeRel));
+    }
+
+    const res = await runGit(this.root, args, { allowNonZero: true });
+    if (res.code !== 0) return [];
+    return parseLogWithGraph(res.stdout);
+  }
+
+  async getCommitFiles(sha) {
+    if (this._commitFilesCache.has(sha)) return this._commitFilesCache.get(sha);
+    const res = await runGit(this.root, ['diff-tree', '--no-commit-id', '--name-status', '-r', '-M', '--root', sha]);
+    const files = parseNameStatus(res.stdout);
+    this._commitFilesCache.set(sha, files);
+    return files;
+  }
+
+  async getCommitBody(sha) {
+    if (this._commitBodyCache.has(sha)) return this._commitBodyCache.get(sha);
+    const res = await runGit(this.root, ['log', '-1', '--format=%B', sha]);
+    const body = res.stdout.trim();
+    this._commitBodyCache.set(sha, body);
+    return body;
+  }
+
+  async getBranchesContaining(sha) {
+    const res = await runGit(this.root, ['branch', '-a', '--contains', sha, '--format=%(refname:short)'], { allowNonZero: true });
+    if (res.code !== 0) return [];
+    return res.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+  }
+
+  async getRecentCommitMessages(limit = 30) {
+    const res = await runGit(this.root, ['log', `--max-count=${limit}`, '--format=%s%x1e'], { allowNonZero: true });
+    if (res.code !== 0) return [];
+    const seen = new Set();
+    const out = [];
+    for (const m of res.stdout.split('\x1e').map((s) => s.trim()).filter(Boolean)) {
+      if (!seen.has(m)) {
+        seen.add(m);
+        out.push(m);
+      }
+    }
+    return out;
+  }
+
+  async getAuthors(limit = 5000) {
+    const res = await runGit(this.root, ['log', '--all', `--max-count=${limit}`, `--format=%an${LOG_SEP}%ae`], { allowNonZero: true });
+    if (res.code !== 0) return [];
+    const map = new Map();
+    for (const line of res.stdout.split('\n')) {
+      if (!line) continue;
+      const [name, email] = line.split(LOG_SEP);
+      if (!name) continue;
+      const key = (email || name).toLowerCase();
+      const prev = map.get(key) || { name, email: email || '', count: 0 };
+      prev.count += 1;
+      map.set(key, prev);
+    }
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  }
+
+  async getOutgoingCommits(branch, upstream) {
+    const target = upstream || '@{u}';
+    const refRange = branch ? `${target}..${branch}` : `${target}..HEAD`;
+    const res = await runGit(this.root, ['log', `--format=${LOG_FORMAT}`, refRange], { allowNonZero: true });
+    if (res.code !== 0) return [];
+    return parseLogWithGraph(res.stdout);
+  }
+
+  async getIncomingCommits(branch, upstream) {
+    const target = upstream || '@{u}';
+    const refRange = branch ? `${branch}..${target}` : `HEAD..${target}`;
+    const res = await runGit(this.root, ['log', `--format=${LOG_FORMAT}`, refRange], { allowNonZero: true });
+    if (res.code !== 0) return [];
+    return parseLogWithGraph(res.stdout);
+  }
+
+  async getBlame(relPath, rev, lineRange) {
+    const args = ['blame', '--line-porcelain'];
+    if (getConfig('blameIgnoreWhitespace', true)) {
+      args.push('-w', '-M', '-C');
+    }
+    if (lineRange && lineRange.start && lineRange.end) {
+      args.push('-L', `${lineRange.start},${lineRange.end}`);
+    }
+    if (rev) args.push(rev);
+    args.push('--', normalizeRel(relPath));
+    const res = await runGit(this.root, args, { allowNonZero: true });
+    if (res.code !== 0) return [];
+    return parseBlamePorcelain(res.stdout);
+  }
+
+  async getSelectionHistory(relPath, startLine, endLine) {
+    const res = await runGit(
+      this.root,
+      ['log', `-L`, `${startLine},${endLine}:${normalizeRel(relPath)}`],
+      { allowNonZero: true }
+    );
+    return res.code === 0 ? res.stdout : '';
+  }
+
+  async getBlob(ref, relPath) {
+    const spec = ref === ':0' || ref === '' ? `:${normalizeRel(relPath)}` : `${ref}:${normalizeRel(relPath)}`;
+    const res = await runGit(this.root, ['show', spec], { allowNonZero: true });
+    return res.code === 0 ? res.stdout : '';
+  }
+
+  async getWorkingDiff(paths) {
+    const args = ['diff', 'HEAD'];
+    if (paths && paths.length) args.push('--', ...paths.map(normalizeRel));
+    const res = await runGit(this.root, args, { allowNonZero: true });
+    return res.stdout;
+  }
+
+  async getFileHunks(relPath) {
+    const res = await runGit(this.root, ['diff', '--no-color', '-U3', '--', normalizeRel(relPath)], { allowNonZero: true });
+    return parseUnifiedDiffHunks(res.stdout);
+  }
+
+  async getDiffBetweenRefs(refA, refB) {
+    const res = await runGit(this.root, ['diff', '--name-status', '-M', refA, refB], { allowNonZero: true });
+    return parseNameStatus(res.stdout);
+  }
+
+  async getDiffWithWorkingTree(ref) {
+    const res = await runGit(this.root, ['diff', '--name-status', '-M', ref], { allowNonZero: true });
+    return parseNameStatus(res.stdout);
+  }
+
+  async getWorktrees() {
+    const res = await runGit(this.root, ['worktree', 'list', '--porcelain'], { allowNonZero: true });
+    return parseWorktrees(res.stdout);
+  }
+
+  async getRemotes() {
+    const res = await runGit(this.root, ['remote', '-v'], { allowNonZero: true });
+    return parseRemotes(res.stdout);
+  }
+
+  /**
+   * Detect IDEA-style "Module" for a relative file path (nearest ancestor containing build descriptor).
+   * Cached per directory for zero steady-state IO.
+   */
+  detectModule(relPath) {
+    const markers = ['pom.xml', 'build.gradle', 'build.gradle.kts', 'package.json', 'go.mod', 'Cargo.toml', 'CMakeLists.txt', 'pyproject.toml', 'setup.py', 'build.xml'];
+    let dir = path.dirname(normalizeRel(relPath));
+    while (dir && dir !== '.' && dir !== '/') {
+      if (this._moduleCache.has(dir)) {
+        const hit = this._moduleCache.get(dir);
+        if (hit !== null) return hit;
+      } else {
+        const abs = path.join(this.root, dir);
+        let found = null;
+        try {
+          const names = fs.readdirSync(abs);
+          if (markers.some((m) => names.includes(m))) found = dir;
+        } catch {
+          found = null;
+        }
+        this._moduleCache.set(dir, found);
+        if (found !== null) return found;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    return this.name;
+  }
+}
+
+module.exports = {
+  Repo,
+  resolveGitDir,
+  detectOperation,
+};

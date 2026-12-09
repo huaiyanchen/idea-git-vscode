@@ -1,0 +1,161 @@
+'use strict';
+
+const path = require('path');
+const vscode = require('vscode');
+const { getConfig, shortSha, relativeTime, formatDate, normalizeRel } = require('../util');
+
+class IdeaBlameController {
+  constructor(ctx) {
+    this.ctx = ctx;
+    this.inlineEnabled = getConfig('blameInline', true);
+    this.annotatedFiles = new Set(); // fsPath set with full-file gutter blame active
+    this._lastCaretKey = '';
+    this._blameCache = new Map(); // `${fsPath}:${rev}` -> entries[]
+
+    this.inlineDeco = vscode.window.createTextEditorDecorationType({
+      after: {
+        margin: '0 0 0 2.5em',
+        color: new vscode.ThemeColor('editorCodeLens.foreground'),
+        fontStyle: 'italic',
+      },
+    });
+
+    this.gutterDeco = vscode.window.createTextEditorDecorationType({
+      before: {
+        margin: '0 1.2em 0 0',
+        color: new vscode.ThemeColor('editorLineNumber.foreground'),
+        backgroundColor: new vscode.ThemeColor('editorGutter.background'),
+      },
+    });
+  }
+
+  toggleInline() {
+    this.inlineEnabled = !this.inlineEnabled;
+    if (!this.inlineEnabled) {
+      for (const ed of vscode.window.visibleTextEditors) {
+        ed.setDecorations(this.inlineDeco, []);
+      }
+      this._lastCaretKey = '';
+    } else {
+      this.updateCaretBlame(vscode.window.activeTextEditor, true);
+    }
+    return this.inlineEnabled;
+  }
+
+  invalidateFile(fsPath) {
+    for (const k of Array.from(this._blameCache.keys())) {
+      if (k.startsWith(`${fsPath}:`)) this._blameCache.delete(k);
+    }
+    this._lastCaretKey = '';
+  }
+
+  async toggleAnnotateFile(editor, rev = '') {
+    if (!editor || editor.document.uri.scheme !== 'file') return;
+    const fsPath = editor.document.uri.fsPath;
+    if (!rev && this.annotatedFiles.has(fsPath)) {
+      this.annotatedFiles.delete(fsPath);
+      editor.setDecorations(this.gutterDeco, []);
+      return;
+    }
+
+    const repo = this.ctx.repoForFile(fsPath);
+    if (!repo) return;
+    const rel = normalizeRel(path.relative(repo.root, fsPath));
+    const entries = await repo.getBlame(rel, rev || undefined);
+    if (!entries.length) {
+      vscode.window.showInformationMessage('当前文件暂无 Git Blame 记录（可能尚未提交）。');
+      return;
+    }
+
+    this.annotatedFiles.add(fsPath);
+    this._blameCache.set(`${fsPath}:${rev}`, entries);
+
+    const decos = entries.map((e) => {
+      const lineIdx = Math.max(0, e.line - 1);
+      const isUncommitted = /^0+$/.test(e.sha);
+      const author = isUncommitted ? 'Not Committed' : (e.author || '').slice(0, 12).padEnd(12, ' ');
+      const dateStr = isUncommitted ? '          ' : formatDate(new Date(e.authorTime).toISOString()).slice(0, 10);
+      const label = `${shortSha(e.sha)} ${dateStr} ${author}`;
+
+      const md = new vscode.MarkdownString();
+      md.isTrusted = true;
+      if (isUncommitted) {
+        md.appendMarkdown('**Not Committed Yet**');
+      } else {
+        const showCmd = `command:ideaGit.commitShowDetails?${encodeURIComponent(JSON.stringify([{ repoRoot: repo.root, sha: e.sha }]))}`;
+        const prevCmd = e.previous
+          ? ` | [Annotate Previous Revision](command:ideaGit.annotatePreviousRevision?${encodeURIComponent(JSON.stringify([{ fsPath, rev: e.previous }]))})`
+          : '';
+        const copyCmd = `command:ideaGit.commitCopySha?${encodeURIComponent(JSON.stringify([{ sha: e.sha }]))}`;
+        md.appendMarkdown(`**${e.summary || '(no message)'}**\n\n`);
+        md.appendMarkdown(`\`${shortSha(e.sha)}\` · ${e.author} · ${formatDate(new Date(e.authorTime).toISOString())}\n\n`);
+        md.appendMarkdown(`[Show in Git Log](${showCmd}) | [Copy SHA](${copyCmd})${prevCmd}`);
+      }
+
+      return {
+        range: new vscode.Range(lineIdx, 0, lineIdx, 0),
+        hoverMessage: md,
+        renderOptions: {
+          before: {
+            contentText: ` ${label} │ `,
+          },
+        },
+      };
+    });
+
+    editor.setDecorations(this.gutterDeco, decos);
+  }
+
+  async updateCaretBlame(editor, force = false) {
+    if (!this.inlineEnabled || !editor || editor.document.uri.scheme !== 'file') return;
+    const fsPath = editor.document.uri.fsPath;
+    if (this.annotatedFiles.has(fsPath)) {
+      editor.setDecorations(this.inlineDeco, []);
+      return;
+    }
+    const line = editor.selection.active.line + 1;
+    const key = `${fsPath}:${line}`;
+    if (!force && key === this._lastCaretKey) return;
+    this._lastCaretKey = key;
+
+    const repo = this.ctx.repoForFile(fsPath);
+    if (!repo) return;
+    const rel = normalizeRel(path.relative(repo.root, fsPath));
+    const entries = await repo.getBlame(rel, undefined, { start: line, end: line });
+    if (!entries.length) {
+      editor.setDecorations(this.inlineDeco, []);
+      return;
+    }
+
+    const e = entries[0];
+    const isUncommitted = /^0+$/.test(e.sha);
+    const text = isUncommitted
+      ? 'Not Committed Yet'
+      : `${e.author} · ${relativeTime(new Date(e.authorTime).toISOString())} · ${e.summary}`;
+
+    const md = new vscode.MarkdownString();
+    md.isTrusted = true;
+    if (!isUncommitted) {
+      const showCmd = `command:ideaGit.commitShowDetails?${encodeURIComponent(JSON.stringify([{ repoRoot: repo.root, sha: e.sha }]))}`;
+      md.appendMarkdown(`**${e.summary}**\n\n\`${shortSha(e.sha)}\` · ${e.author} (${formatDate(new Date(e.authorTime).toISOString())})\n\n[Show in Git Log](${showCmd})`);
+    }
+
+    const lineObj = editor.document.lineAt(Math.min(line - 1, Math.max(0, editor.document.lineCount - 1)));
+    editor.setDecorations(this.inlineDeco, [
+      {
+        range: new vscode.Range(lineObj.range.end, lineObj.range.end),
+        hoverMessage: md,
+        renderOptions: { after: { contentText: text } },
+      },
+    ]);
+  }
+
+  dispose() {
+    this.inlineDeco.dispose();
+    this.gutterDeco.dispose();
+  }
+}
+
+module.exports = {
+  IdeaBlameController,
+};

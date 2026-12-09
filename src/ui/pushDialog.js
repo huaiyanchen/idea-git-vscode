@@ -1,0 +1,188 @@
+'use strict';
+
+const vscode = require('vscode');
+const actions = require('../git/actions');
+const { escapeHtml, getNonce, shortSha, formatDate } = require('../util');
+
+async function openPushDialog(ctx, targetRepo = null, targetSha = '') {
+  const repos = targetRepo ? [targetRepo] : ctx.repos;
+  if (!repos.length) {
+    vscode.window.showInformationMessage('当前工作区没有 Git 仓库。');
+    return;
+  }
+
+  const repoPayloads = await Promise.all(
+    repos.map(async (r) => {
+      const outgoing = await r.getOutgoingCommits(r.state.branch, r.state.upstream || undefined);
+      return {
+        root: r.root,
+        name: r.name,
+        branch: r.state.branch,
+        upstream: r.state.upstream || `origin/${r.state.branch}`,
+        hasUpstream: Boolean(r.state.upstream),
+        commits: outgoing.map((c) => ({
+          sha: c.sha,
+          short: shortSha(c.sha),
+          subject: c.subject,
+          author: c.authorName,
+          date: formatDate(c.authorDate),
+        })),
+      };
+    })
+  );
+
+  const panel = vscode.window.createWebviewPanel(
+    'ideaGit.pushDialog',
+    'Push Commits (IDEA)',
+    vscode.ViewColumn.Active,
+    { enableScripts: true }
+  );
+
+  const nonce = getNonce();
+  panel.webview.html = renderPushHtml(nonce, repoPayloads, targetSha);
+
+  panel.webview.onDidReceiveMessage(async (msg) => {
+    if (msg.type === 'cancel') {
+      panel.dispose();
+      return;
+    }
+    if (msg.type === 'push') {
+      const selectedRoots = new Set(msg.repos || []);
+      const forceWithLease = Boolean(msg.forceWithLease);
+      const pushTags = msg.pushTags || false;
+
+      if (forceWithLease) {
+        const ok = await vscode.window.showWarningMessage(
+          '确认执行 Force Push (--force-with-lease)？这会改写远端分支历史。',
+          { modal: true },
+          'Force Push'
+        );
+        if (ok !== 'Force Push') return;
+      }
+
+      const targets = repos.filter((r) => selectedRoots.has(r.root));
+      let pushed = 0;
+      for (const r of targets) {
+        try {
+          await actions.pushRepo(r, {
+            forceWithLease,
+            pushTags,
+            targetSha: msg.targetSha || '',
+            setUpstreamFlag: !r.state.upstream,
+          });
+          pushed++;
+        } catch (err) {
+          vscode.window.showErrorMessage(`Push ${r.name} 失败: ${err.message}`);
+        }
+      }
+      if (pushed > 0) {
+        vscode.window.showInformationMessage(`已推送 ${pushed} 个仓库${forceWithLease ? ' (Force with Lease)' : ''}。`);
+      }
+      panel.dispose();
+    }
+  });
+}
+
+function renderPushHtml(nonce, repoPayloads, targetSha) {
+  const dataJson = JSON.stringify({ repos: repoPayloads, targetSha }).replace(/</g, '\\u003c');
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
+<style>
+  body { font-family: var(--vscode-font-family); color: var(--vscode-foreground); background: var(--vscode-editor-background); padding: 16px; margin: 0; font-size: 13px; }
+  h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
+  .repo { border: 1px solid var(--vscode-panel-border); border-radius: 4px; margin-bottom: 12px; overflow: hidden; }
+  .repo-hdr { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--vscode-sideBarSectionHeader-background); font-weight: 600; }
+  .branch-map { color: var(--vscode-textLink-foreground); font-weight: 500; }
+  .commit { display: flex; gap: 10px; padding: 5px 12px; border-top: 1px solid var(--vscode-panel-border); font-size: 12px; }
+  .sha { font-family: var(--vscode-editor-font-family); color: var(--vscode-descriptionForeground); }
+  .subj { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { color: var(--vscode-descriptionForeground); white-space: nowrap; }
+  .empty { padding: 10px 12px; color: var(--vscode-descriptionForeground); font-style: italic; }
+  .opts { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin: 14px 0; padding: 10px; background: var(--vscode-editorWidget-background); border-radius: 4px; }
+  select { background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); border: 1px solid var(--vscode-dropdown-border); padding: 3px 6px; }
+  .footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+  button { padding: 6px 14px; border: none; border-radius: 3px; cursor: pointer; font-size: 13px; }
+  .btn-primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+  .btn-danger { background: var(--vscode-inputValidation-errorBackground, #8b2020); color: #fff; }
+  .btn-sec { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); }
+</style>
+</head>
+<body>
+  <h2>Push Commits${targetSha ? ` (up to ${escapeHtml(shortSha(targetSha))})` : ''}</h2>
+  <div id="list"></div>
+  <div class="opts">
+    <label><input type="checkbox" id="force"> Force Push (--force-with-lease)</label>
+    <label>Push tags:
+      <select id="tags">
+        <option value="">不推送标签</option>
+        <option value="current">Current Branch (--follow-tags)</option>
+        <option value="all">All (--tags)</option>
+      </select>
+    </label>
+  </div>
+  <div class="footer">
+    <button class="btn-sec" id="cancel">Cancel</button>
+    <button class="btn-primary" id="push">Push</button>
+  </div>
+<script nonce="${nonce}">
+  const vscode = acquireVsCodeApi();
+  const DATA = ${dataJson};
+  const list = document.getElementById('list');
+
+  for (const r of DATA.repos) {
+    const box = document.createElement('div');
+    box.className = 'repo';
+    const checked = r.commits.length > 0 || !r.hasUpstream ? 'checked' : '';
+    box.innerHTML = '<div class="repo-hdr">' +
+      '<input type="checkbox" class="repo-cb" data-root="' + r.root.replace(/"/g, '&quot;') + '" ' + checked + '>' +
+      '<span>' + r.name + '</span>' +
+      '<span class="branch-map">' + r.branch + ' → ' + r.upstream + '</span>' +
+      '<span class="meta">(' + r.commits.length + ' outgoing)</span>' +
+      '</div>';
+    if (!r.commits.length) {
+      const em = document.createElement('div');
+      em.className = 'empty';
+      em.textContent = r.hasUpstream ? '没有待推送的提交（Everything up-to-date）' : '新分支（将自动设置上游并推送）';
+      box.appendChild(em);
+    } else {
+      for (const c of r.commits) {
+        const row = document.createElement('div');
+        row.className = 'commit';
+        row.innerHTML = '<span class="sha">' + c.short + '</span><span class="subj"></span><span class="meta"></span>';
+        row.querySelector('.subj').textContent = c.subject;
+        row.querySelector('.meta').textContent = c.author + ' · ' + c.date;
+        box.appendChild(row);
+      }
+    }
+    list.appendChild(box);
+  }
+
+  const forceEl = document.getElementById('force');
+  const pushBtn = document.getElementById('push');
+  forceEl.addEventListener('change', () => {
+    pushBtn.textContent = forceEl.checked ? 'Force Push' : 'Push';
+    pushBtn.className = forceEl.checked ? 'btn-danger' : 'btn-primary';
+  });
+
+  document.getElementById('cancel').addEventListener('click', () => vscode.postMessage({ type: 'cancel' }));
+  pushBtn.addEventListener('click', () => {
+    const repos = Array.from(document.querySelectorAll('.repo-cb:checked')).map(el => el.dataset.root);
+    vscode.postMessage({
+      type: 'push',
+      repos,
+      forceWithLease: forceEl.checked,
+      pushTags: document.getElementById('tags').value || false,
+      targetSha: DATA.targetSha || '',
+    });
+  });
+</script>
+</body>
+</html>`;
+}
+
+module.exports = {
+  openPushDialog,
+};
