@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   publish:
@@ -34,7 +35,7 @@ jobs:
           if [ -n "$VSCE_PAT" ]; then
             npx --yes @vscode/vsce publish --packagePath dist/*.vsix -p "$VSCE_PAT"
           else
-            echo "VSCE_PAT secret is not set; skipping Visual Studio Marketplace publish."
+            npx --yes @vscode/vsce publish --oidc --packagePath dist/*.vsix
           fi
 
       - name: Publish to Open VSX Registry
