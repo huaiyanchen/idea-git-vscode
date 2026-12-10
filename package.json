@@ -1,6 +1,6 @@
 {
   "name": "idea-git-workbench",
-  "displayName": "IDEA Git",
+  "displayName": "IDEA Git Workbench",
   "description": "完整复刻 IntelliJ IDEA Git 工作流与操作习惯 — Commit(多Changelist/块级提交/Amend) / Git Log(矢量分叉图/历史改写/交互变基) / Branches(Smart Checkout/收藏/Worktree) / Push对话框 / Shelf / Patch / Blame(-w -M -C)，纯系统 git CLI 实现。",
   "version": "1.0.2",
   "publisher": "huaiyanchen",

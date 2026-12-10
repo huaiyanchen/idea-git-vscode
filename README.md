@@ -1,4 +1,4 @@
-# IDEA Git for VS Code (v1.0.2)
+# IDEA Git Workbench for VS Code (v1.0.2)
 
 在 VS Code / Cursor / Qoder 中完整复刻 **IntelliJ IDEA 的 Git 工具窗、工作流与快捷键习惯**。全部命令直连系统 `git` CLI，零外部运行时依赖，不与内置 Git 扩展抢占 SCM 视图。
 
