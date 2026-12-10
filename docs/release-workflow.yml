@@ -18,7 +18,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Build and Test
         run: npm test
@@ -35,7 +35,7 @@ jobs:
           if [ -n "$VSCE_PAT" ]; then
             npx --yes @vscode/vsce publish --packagePath dist/*.vsix -p "$VSCE_PAT"
           else
-            npx --yes @vscode/vsce publish --oidc --packagePath dist/*.vsix
+            npx --yes @vscode/vsce@next publish --oidc --packagePath dist/*.vsix
           fi
 
       - name: Publish to Open VSX Registry
