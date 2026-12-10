@@ -1157,7 +1157,7 @@
     "build": "node scripts/build.js",
     "compile": "node scripts/build.js",
     "vscode:prepublish": "node scripts/build.js",
-    "test": "node scripts/build.js && node --test test/",
+    "test": "node scripts/build.js && node --test test/parsers.test.js test/smoke.test.js",
     "make-sample": "node scripts/make-sample.js",
     "package": "npx --yes @vscode/vsce package --out dist/"
   }
