@@ -5,6 +5,7 @@ src/**
 docs/**
 scripts/**
 test/**
+sample/**
 dist/**
 *.vsix
 STATUS.md

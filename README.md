@@ -1,4 +1,4 @@
-# IDEA Git for VS Code (v1.0.0)
+# IDEA Git for VS Code (v1.0.2)
 
 在 VS Code / Cursor / Qoder 中完整复刻 **IntelliJ IDEA 的 Git 工具窗、工作流与快捷键习惯**。全部命令直连系统 `git` CLI，零外部运行时依赖，不与内置 Git 扩展抢占 SCM 视图。
 
@@ -6,10 +6,10 @@
 
 ### 直接安装 VSIX
 
-在 VS Code 中按 `Ctrl+Shift+P` → `Extensions: Install from VSIX…`，选择 `idea-git-1.0.0.vsix`，或命令行安装：
+在 VS Code 中按 `Ctrl+Shift+P` → `Extensions: Install from VSIX…`，选择 `idea-git-1.0.2.vsix`，或命令行安装：
 
 ```bash
-code --install-extension idea-git-1.0.0.vsix
+code --install-extension idea-git-1.0.2.vsix
 ```
 
 ### 本地开发与测试
@@ -17,7 +17,7 @@ code --install-extension idea-git-1.0.0.vsix
 ```bash
 npm run build      # 复制 src/ → out/
 npm test           # 运行全部 5 层自动化测试（解析器 / 真实 git / Commit 假 DOM / Log 假 DOM / activate 冒烟）
-npm run package    # 打包 dist/idea-git-1.0.0.vsix
+npm run package    # 打包 dist/idea-git-1.0.2.vsix
 npm run make-sample # 生成 sample/ 样例仓库用于 F5 调试
 ```
 

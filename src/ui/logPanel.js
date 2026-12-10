@@ -1,5 +1,6 @@
 'use strict';
 
+const path = require('path');
 const vscode = require('vscode');
 const { getMessages, getLocale } = require('../i18n');
 const { getNonce, shortSha, formatDate, relativeTime } = require('../util');
@@ -279,7 +280,7 @@ const LOG_CLIENT_JS = `
       row.dataset.sha = c.sha;
       row.title = c.sha + ' · ' + c.authorName + ' · ' + c.authorDateStr;
 
-      const refsHtml = (c.refs || []).map(r => '<span class="ref ref-' + r.type + '">' + r.label.replace(/</g, '&lt;') + '</span>').join('');
+      const refsHtml = (c.refs || []).map(r => '<span class="ref ref-' + r.type + '">' + r.label.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</span>').join('');
       row.innerHTML =
         '<span class="gcol">' + (c.svg || '') + '</span>' +
         '<span class="csubj"></span>' +
@@ -571,7 +572,7 @@ class LogPanelManager {
       ...initialFilter,
     };
 
-    const entry = { panel, repo, filter, disposed: false };
+    const entry = { panel, repo, filter, disposed: false, _detailReqId: 0 };
     this._tabs.set(key, entry);
 
     const onRepoChange = (ev) => {
@@ -630,12 +631,14 @@ class LogPanelManager {
       return;
     }
     if (msg.type === 'selectCommit' && msg.sha) {
-      const [files, body, branches] = await Promise.all([
+      const reqId = ++entry._detailReqId;
+      const [files, body, branches, rawCommits] = await Promise.all([
         repo.getCommitFiles(msg.sha),
         repo.getCommitBody(msg.sha),
         repo.getBranchesContaining(msg.sha),
+        repo.getLog({ text: msg.sha, maxCount: 1, graph: false }),
       ]);
-      const rawCommits = await repo.getLog({ text: msg.sha, maxCount: 1, graph: false });
+      if (entry.disposed || entry._detailReqId !== reqId) return;
       const c = rawCommits[0] || {};
       entry.panel.webview.postMessage({
         type: 'details',
@@ -691,7 +694,7 @@ class LogPanelManager {
       return;
     }
     if (msg.type === 'fileHistory' && msg.file) {
-      await vscode.commands.executeCommand('ideaGit.fileHistory', vscode.Uri.file(`${repo.root}/${msg.file.path}`));
+      await vscode.commands.executeCommand('ideaGit.fileHistory', vscode.Uri.file(path.join(repo.root, msg.file.path)));
       return;
     }
     if (msg.type === 'commitAction' && msg.command) {

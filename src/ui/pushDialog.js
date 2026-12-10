@@ -135,13 +135,28 @@ function renderPushHtml(nonce, repoPayloads, targetSha) {
   for (const r of DATA.repos) {
     const box = document.createElement('div');
     box.className = 'repo';
-    const checked = r.commits.length > 0 || !r.hasUpstream ? 'checked' : '';
-    box.innerHTML = '<div class="repo-hdr">' +
-      '<input type="checkbox" class="repo-cb" data-root="' + r.root.replace(/"/g, '&quot;') + '" ' + checked + '>' +
-      '<span>' + r.name + '</span>' +
-      '<span class="branch-map">' + r.branch + ' → ' + r.upstream + '</span>' +
-      '<span class="meta">(' + r.commits.length + ' outgoing)</span>' +
-      '</div>';
+    const hdr = document.createElement('div');
+    hdr.className = 'repo-hdr';
+
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.className = 'repo-cb';
+    cb.dataset.root = r.root;
+    cb.checked = r.commits.length > 0 || !r.hasUpstream;
+
+    const nameEl = document.createElement('span');
+    nameEl.textContent = r.name;
+
+    const mapEl = document.createElement('span');
+    mapEl.className = 'branch-map';
+    mapEl.textContent = r.branch + ' → ' + r.upstream;
+
+    const metaEl = document.createElement('span');
+    metaEl.className = 'meta';
+    metaEl.textContent = '(' + r.commits.length + ' outgoing)';
+
+    hdr.append(cb, nameEl, mapEl, metaEl);
+    box.appendChild(hdr);
     if (!r.commits.length) {
       const em = document.createElement('div');
       em.className = 'empty';

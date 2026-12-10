@@ -264,13 +264,23 @@ async function checkoutRef(repo, refName, { createLocalFromRemote = false } = {}
  */
 async function smartCheckout(repo, refName, opts = {}) {
   const stashMsg = `IDEA Smart Checkout before switching to ${refName}`;
+  const beforeStash = await runGit(repo.root, ['rev-parse', '--verify', '-q', 'refs/stash'], { allowNonZero: true });
   await runGit(repo.root, ['stash', 'push', '-u', '-m', stashMsg]);
+  const afterStash = await runGit(repo.root, ['rev-parse', '--verify', '-q', 'refs/stash'], { allowNonZero: true });
+  const didStash = afterStash.code === 0 && afterStash.stdout.trim() !== beforeStash.stdout.trim();
+
   try {
     await checkoutRef(repo, refName, opts);
   } catch (err) {
-    // Restore stash if checkout itself failed
-    await runGit(repo.root, ['stash', 'pop'], { allowNonZero: true });
+    // Restore stash only if we actually created one
+    if (didStash) {
+      await runGit(repo.root, ['stash', 'pop'], { allowNonZero: true });
+    }
     throw err;
+  }
+  if (!didStash) {
+    await repo.refresh();
+    return { hadConflicts: false, message: '' };
   }
   const pop = await runGit(repo.root, ['stash', 'pop'], { allowNonZero: true });
   await repo.refresh();
@@ -329,6 +339,7 @@ async function updateBranchFastForward(repo, branchName) {
     const refObj = repo.state.refs.local.find((b) => b.name === branchName);
     if (!refObj || !refObj.upstream) throw new Error(`分支 ${branchName} 未设置上游分支`);
     const slash = refObj.upstream.indexOf('/');
+    if (slash <= 0) throw new Error(`分支 ${branchName} 的上游 ${refObj.upstream} 不是远程跟踪分支`);
     const remote = refObj.upstream.slice(0, slash);
     const remoteBranch = refObj.upstream.slice(slash + 1);
     await runGit(repo.root, ['fetch', remote, `${remoteBranch}:${branchName}`]);

@@ -52,6 +52,7 @@ class IdeaStatusBar {
         revert: '回滚中 (Reverting)',
         bisect: '二分排查中 (Bisecting)',
       };
+      this.opItem.command = 'ideaGit.operationMenu';
       this.opItem.text = `$(sync~spin) ${labels[st.operation] || st.operation}`;
       this.opItem.tooltip = '点击执行 Continue / Skip / Abort';
       this.opItem.show();

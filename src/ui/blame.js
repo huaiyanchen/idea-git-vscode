@@ -4,6 +4,12 @@ const path = require('path');
 const vscode = require('vscode');
 const { getConfig, shortSha, relativeTime, formatDate, normalizeRel } = require('../util');
 
+function safeIsoDate(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  const d = new Date(ms);
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString();
+}
+
 class IdeaBlameController {
   constructor(ctx) {
     this.ctx = ctx;
@@ -61,20 +67,27 @@ class IdeaBlameController {
     const repo = this.ctx.repoForFile(fsPath);
     if (!repo) return;
     const rel = normalizeRel(path.relative(repo.root, fsPath));
-    const entries = await repo.getBlame(rel, rev || undefined);
+    const cacheKey = `${fsPath}:${rev}`;
+    let entries = this._blameCache.get(cacheKey);
+    if (!entries) {
+      entries = await repo.getBlame(rel, rev || undefined);
+      if (entries.length) this._blameCache.set(cacheKey, entries);
+    }
     if (!entries.length) {
       vscode.window.showInformationMessage('当前文件暂无 Git Blame 记录（可能尚未提交）。');
       return;
     }
+    if (editor.document.isClosed) return;
 
     this.annotatedFiles.add(fsPath);
-    this._blameCache.set(`${fsPath}:${rev}`, entries);
 
+    const maxLineIdx = Math.max(0, editor.document.lineCount - 1);
     const decos = entries.map((e) => {
-      const lineIdx = Math.max(0, e.line - 1);
+      const lineIdx = Math.min(Math.max(0, e.line - 1), maxLineIdx);
       const isUncommitted = /^0+$/.test(e.sha);
+      const iso = safeIsoDate(e.authorTime);
       const author = isUncommitted ? 'Not Committed' : (e.author || '').slice(0, 12).padEnd(12, ' ');
-      const dateStr = isUncommitted ? '          ' : formatDate(new Date(e.authorTime).toISOString()).slice(0, 10);
+      const dateStr = isUncommitted || !iso ? '          ' : formatDate(iso).slice(0, 10);
       const label = `${shortSha(e.sha)} ${dateStr} ${author}`;
 
       const md = new vscode.MarkdownString();
@@ -88,7 +101,7 @@ class IdeaBlameController {
           : '';
         const copyCmd = `command:ideaGit.commitCopySha?${encodeURIComponent(JSON.stringify([{ sha: e.sha }]))}`;
         md.appendMarkdown(`**${e.summary || '(no message)'}**\n\n`);
-        md.appendMarkdown(`\`${shortSha(e.sha)}\` · ${e.author} · ${formatDate(new Date(e.authorTime).toISOString())}\n\n`);
+        md.appendMarkdown(`\`${shortSha(e.sha)}\` · ${e.author} · ${iso ? formatDate(iso) : ''}\n\n`);
         md.appendMarkdown(`[Show in Git Log](${showCmd}) | [Copy SHA](${copyCmd})${prevCmd}`);
       }
 
@@ -122,6 +135,7 @@ class IdeaBlameController {
     if (!repo) return;
     const rel = normalizeRel(path.relative(repo.root, fsPath));
     const entries = await repo.getBlame(rel, undefined, { start: line, end: line });
+    if (this._lastCaretKey !== key || editor.document.isClosed) return;
     if (!entries.length) {
       editor.setDecorations(this.inlineDeco, []);
       return;
@@ -129,15 +143,16 @@ class IdeaBlameController {
 
     const e = entries[0];
     const isUncommitted = /^0+$/.test(e.sha);
+    const iso = safeIsoDate(e.authorTime);
     const text = isUncommitted
       ? 'Not Committed Yet'
-      : `${e.author} · ${relativeTime(new Date(e.authorTime).toISOString())} · ${e.summary}`;
+      : `${e.author} · ${iso ? relativeTime(iso) : ''} · ${e.summary}`;
 
     const md = new vscode.MarkdownString();
     md.isTrusted = true;
     if (!isUncommitted) {
       const showCmd = `command:ideaGit.commitShowDetails?${encodeURIComponent(JSON.stringify([{ repoRoot: repo.root, sha: e.sha }]))}`;
-      md.appendMarkdown(`**${e.summary}**\n\n\`${shortSha(e.sha)}\` · ${e.author} (${formatDate(new Date(e.authorTime).toISOString())})\n\n[Show in Git Log](${showCmd})`);
+      md.appendMarkdown(`**${e.summary}**\n\n\`${shortSha(e.sha)}\` · ${e.author}${iso ? ` (${formatDate(iso)})` : ''}\n\n[Show in Git Log](${showCmd})`);
     }
 
     const lineObj = editor.document.lineAt(Math.min(line - 1, Math.max(0, editor.document.lineCount - 1)));

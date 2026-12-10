@@ -9,6 +9,7 @@ class SidebarLogViewProvider {
   constructor(ctx) {
     this.ctx = ctx;
     this._view = null;
+    this._detailReqId = 0;
     this.filter = { text: '', regex: false, matchCase: false, noMerges: false, branch: '__ALL__', author: '', since: '', until: '', paths: '' };
   }
 
@@ -81,12 +82,15 @@ class SidebarLogViewProvider {
       return;
     }
     if (msg.type === 'selectCommit' && msg.sha) {
-      const [files, body, branches] = await Promise.all([
+      const reqId = ++this._detailReqId;
+      const [files, body, branches, rawCommits] = await Promise.all([
         repo.getCommitFiles(msg.sha),
         repo.getCommitBody(msg.sha),
         repo.getBranchesContaining(msg.sha),
+        repo.getLog({ text: msg.sha, maxCount: 1, graph: false }),
       ]);
-      const c = (await repo.getLog({ text: msg.sha, maxCount: 1, graph: false }))[0] || {};
+      if (!this._view || this._detailReqId !== reqId) return;
+      const c = rawCommits[0] || {};
       this._view.webview.postMessage({
         type: 'details',
         detail: {

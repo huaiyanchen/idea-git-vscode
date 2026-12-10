@@ -481,7 +481,7 @@ function scanBeforeCommitIssues(diffRaw) {
       issues.push({ file: curFile, kind: 'conflict', text: text.trim() });
     } else if (/\b(TODO|FIXME)\b/.test(text)) {
       issues.push({ file: curFile, kind: 'todo', text: text.trim().slice(0, 80) });
-    } else if (/\b(debugger;|console\.log\()/.test(text)) {
+    } else if (/\bdebugger\b|\bconsole\.log\(/.test(text)) {
       issues.push({ file: curFile, kind: 'debug', text: text.trim().slice(0, 80) });
     }
   }

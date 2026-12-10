@@ -51,21 +51,35 @@ async function tryCustomApi(prompt) {
     ? endpoint
     : `${endpoint.replace(/\/+$/, '')}/chat/completions`;
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      temperature: 0.2,
-      messages: [
-        { role: 'system', content: 'You write clean, accurate Git commit messages.' },
-        { role: 'user', content: prompt },
-      ],
-    }),
-  });
+  const controller = new AbortController();
+  const timeoutMs = 25000;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let res;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        messages: [
+          { role: 'system', content: 'You write clean, accurate Git commit messages.' },
+          { role: 'user', content: prompt },
+        ],
+      }),
+    });
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new Error(`AI API request timed out after ${timeoutMs / 1000}s`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 
   if (!res.ok) {
     const errBody = await res.text().catch(() => '');

@@ -73,11 +73,21 @@ class Repo extends EventEmitter {
     // Single-flight + trailing refresh
     this._refreshing = null;
     this._pendingRefresh = false;
+    this._pendingOpts = null;
 
-    // Immutable SHA caches
+    // Bounded immutable SHA caches
     this._commitFilesCache = new Map();
     this._commitBodyCache = new Map();
     this._moduleCache = new Map();
+  }
+
+  _setBoundedCache(cache, key, value, maxSize = 500) {
+    if (cache.has(key)) cache.delete(key);
+    cache.set(key, value);
+    if (cache.size > maxSize) {
+      const oldestKey = cache.keys().next().value;
+      cache.delete(oldestKey);
+    }
   }
 
   dispose() {
@@ -89,13 +99,25 @@ class Repo extends EventEmitter {
     if (this.disposed) return this.state;
     if (this._refreshing) {
       this._pendingRefresh = true;
+      if (!this._pendingOpts) {
+        this._pendingOpts = { ...opts };
+      } else {
+        this._pendingOpts = {
+          ...this._pendingOpts,
+          ...opts,
+          skipRefs: Boolean(this._pendingOpts.skipRefs && opts.skipRefs),
+          skipStashes: Boolean(this._pendingOpts.skipStashes && opts.skipStashes),
+        };
+      }
       return this._refreshing;
     }
     this._refreshing = this._doRefresh(opts).finally(() => {
       this._refreshing = null;
       if (this._pendingRefresh && !this.disposed) {
+        const nextOpts = this._pendingOpts || {};
         this._pendingRefresh = false;
-        this.refresh(opts).catch(() => {});
+        this._pendingOpts = null;
+        this.refresh(nextOpts).catch(() => {});
       }
     });
     return this._refreshing;
@@ -220,7 +242,7 @@ class Repo extends EventEmitter {
     if (this._commitFilesCache.has(sha)) return this._commitFilesCache.get(sha);
     const res = await runGit(this.root, ['diff-tree', '--no-commit-id', '--name-status', '-r', '-M', '--root', sha]);
     const files = parseNameStatus(res.stdout);
-    this._commitFilesCache.set(sha, files);
+    this._setBoundedCache(this._commitFilesCache, sha, files);
     return files;
   }
 
@@ -228,7 +250,7 @@ class Repo extends EventEmitter {
     if (this._commitBodyCache.has(sha)) return this._commitBodyCache.get(sha);
     const res = await runGit(this.root, ['log', '-1', '--format=%B', sha]);
     const body = res.stdout.trim();
-    this._commitBodyCache.set(sha, body);
+    this._setBoundedCache(this._commitBodyCache, sha, body);
     return body;
   }
 

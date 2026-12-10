@@ -1,6 +1,9 @@
 node_modules/
 out/
 dist/
+sample/
 *.vsix
 .DS_Store
 Thumbs.db
+__pycache__/
+*.pyc
