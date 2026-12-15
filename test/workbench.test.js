@@ -9,8 +9,8 @@ Module._load = function(request, parent, isMain) { if (request === 'vscode') ret
 const { buildCommitModel } = require('../src/views/commitPanel');
 Module._load = originalLoad;
 
-test('v1.1 panel, Git submenu and all context mounts are contributed', () => {
-  assert.equal(pkg.version, '1.1.1');
+test('the panel, Git submenu and all context mounts are contributed', () => {
+  assert.equal(pkg.version, '1.1.2');
   assert.ok(pkg.contributes.viewsContainers.panel.some(x => x.id === 'ideaGitPanel'));
   assert.ok(pkg.contributes.views.ideaGitPanel.some(x => x.id === 'ideaGit.panelLog' && x.type === 'webview'));
   assert.ok(pkg.contributes.submenus.some(x => x.id === 'ideaGit.fileMenu' && x.label === '%submenu.git.label%'));

@@ -29,16 +29,25 @@ class GitError extends Error {
 }
 
 const READ_TIMEOUT_MS = 30000;
+const SLOW_READ_TIMEOUT_MS = 120000;
 const WRITE_TIMEOUT_MS = 300000;
+const NETWORK_TIMEOUT_MS = 1800000;
 const WRITE_COMMANDS = new Set([
   'commit', 'push', 'pull', 'fetch', 'merge', 'rebase', 'cherry-pick', 'revert',
   'reset', 'checkout', 'clone', 'am', 'apply', 'stash', 'worktree', 'remote',
 ]);
+/** Commands that walk the whole history and can be slow on a large repository. */
+const SLOW_READ_COMMANDS = new Set(['blame', 'log', 'shortlog', 'diff', 'grep']);
+/** Commands that wait for the network and must not be killed while transferring. */
+const NETWORK_COMMANDS = new Set(['fetch', 'push', 'pull', 'clone', 'remote']);
 
 /** Default timeout of a git invocation, based on the sub command. */
 function defaultTimeoutFor(args) {
   const sub = Array.isArray(args) ? args.find((a) => !String(a).startsWith('-')) : '';
-  return WRITE_COMMANDS.has(String(sub || '').toLowerCase()) ? WRITE_TIMEOUT_MS : READ_TIMEOUT_MS;
+  const command = String(sub || '').toLowerCase();
+  if (NETWORK_COMMANDS.has(command)) return NETWORK_TIMEOUT_MS;
+  if (SLOW_READ_COMMANDS.has(command)) return SLOW_READ_TIMEOUT_MS;
+  return WRITE_COMMANDS.has(command) ? WRITE_TIMEOUT_MS : READ_TIMEOUT_MS;
 }
 
 /**
@@ -175,6 +184,8 @@ module.exports = {
   logConsole,
   mapWithPool,
   READ_TIMEOUT_MS,
+  SLOW_READ_TIMEOUT_MS,
   WRITE_TIMEOUT_MS,
+  NETWORK_TIMEOUT_MS,
   defaultTimeoutFor,
 };

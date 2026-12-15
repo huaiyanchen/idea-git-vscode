@@ -55,10 +55,12 @@ test('runGit rejects with a timeout error when git does not answer', async () =>
 });
 
 test('runGit applies a longer default timeout to write commands', () => {
-  const { defaultTimeoutFor, READ_TIMEOUT_MS, WRITE_TIMEOUT_MS } = require('../src/git/cli');
+  const { defaultTimeoutFor, READ_TIMEOUT_MS, WRITE_TIMEOUT_MS, NETWORK_TIMEOUT_MS } = require('../src/git/cli');
   assert.equal(defaultTimeoutFor(['status', '--porcelain=v2']), READ_TIMEOUT_MS);
-  assert.equal(defaultTimeoutFor(['push', 'origin', 'main']), WRITE_TIMEOUT_MS);
+  assert.equal(defaultTimeoutFor(['commit', '-m', 'x']), WRITE_TIMEOUT_MS);
+  assert.equal(defaultTimeoutFor(['push', 'origin', 'main']), NETWORK_TIMEOUT_MS);
   assert.ok(WRITE_TIMEOUT_MS > READ_TIMEOUT_MS);
+  assert.ok(NETWORK_TIMEOUT_MS > WRITE_TIMEOUT_MS, 'a network transfer outlives a local write');
 });
 
 test('a repository refresh does not emit when nothing changed', async () => {

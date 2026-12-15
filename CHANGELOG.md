@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.1.2
+
+### Multi-repository performance
+
+- Bound the number of parallel Git processes: repository refreshes run through a concurrency pool (new `ideaGit.refreshConcurrency`, default 4), saving a file refreshes only the repository that owns it, the background poll runs every 50 seconds and only polls the working tree, and window focus triggers a lightweight refresh.
+- Stop refreshing the UI when nothing changed: a repository now compares a state signature before emitting `change`, and the view updates are coalesced into one frame, so opening a workspace with many repositories no longer redraws every view once per repository.
+- Keep the Log views quiet while they are hidden: an invisible view only marks itself dirty and pulls the data when it becomes visible again.
+- Make the Log pagination incremental: loading more keeps the commits that are already loaded and appends the next page instead of re-reading the whole history and rebuilding the graph.
+- Speed up the author list: the authors are read with `git shortlog -sne --all` and cached per `HEAD`, authors without an email address no longer overwrite each other, and the merged list is sorted by commit count.
+- Keep the inline Blame responsive: a single-line query no longer asks Git for copy detection, results are cached per file, line and `HEAD`, files with more than 5000 lines skip the automatic inline blame, and every Git call has a timeout so one stuck repository cannot block the others.
+- Make the repository limit configurable (new `ideaGit.maxRepos`, default 64) and skip more heavy build directories while scanning.
+
+### Fixes and interface
+
+- Keep the Log panel inside the window: the three columns now shrink with the panel instead of overflowing, the toolbar keeps its action buttons visible, and the changed-files header no longer collapses into a single line.
+- Give every popup its own search placeholder (authors, branches, paths and dates) and let the popup keep the focus while typing in it.
+- Complete the branch context menu entry with the branch name and localize the `Today` / `Yesterday` labels in the Log view.
+- Clear the blame heat map when the annotation is closed again.
+- Keep the commit graph readable: a commit is no longer drawn onto the trunk lane when every lane is already taken.
+- Fix the file decorations on Windows, where the drive letter casing hid every status badge.
+- Open the Push Commits window even when one repository fails, and report that repository inside the window instead of losing the whole dialog.
+
 ## 1.1.1
 
 - Discover parent repositories when a workspace folder is inside a Git repository, scan nested repositories two levels deep by default, and dynamically register a repository for files outside the known roots.
