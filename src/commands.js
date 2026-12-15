@@ -78,9 +78,7 @@ function registerAllCommands(extCtx, services) {
     for (const target of logTargets()) target.setFilter(patch);
   };
 
-  let lastResolveError = '';
-  const resolveActiveFile = async (arg) => {
-    lastResolveError = '';
+  const resolveActiveFile = async (arg, out = null) => {
     if (arg?.repoRoot && arg?.relPath) {
       const repo = ctx.repos.find((r) => r.root === arg.repoRoot);
       if (!repo) return null;
@@ -97,7 +95,7 @@ function registerAllCommands(extCtx, services) {
     const relPath = repoRelativePath(repo.root, uri.fsPath);
     if (!relPath) {
       showPathOutsideRepoMessage();
-      lastResolveError = 'path';
+      if (out) out.error = 'path';
       return null;
     }
     return { repo, relPath, absPath: uri.fsPath };
@@ -116,8 +114,9 @@ function registerAllCommands(extCtx, services) {
   };
 
   const requireRepoForFile = async (arg) => {
-    const f = await resolveActiveFile(arg);
-    if (!f && lastResolveError !== 'path') showMissingRepoMessage();
+    const out = {};
+    const f = await resolveActiveFile(arg, out);
+    if (!f && out.error !== 'path') showMissingRepoMessage();
     return f;
   };
 

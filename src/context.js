@@ -12,6 +12,7 @@ const { getConfig, isSameOrChildPath, normalizeRel, normalizePathForComparison }
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', 'target', '.venv', 'venv', '__pycache__', '.idea', '.vscode']);
 const MAX_REPOS = 24;
 const MAX_MISSING_PROBES = 64;
+const MISSING_PROBE_TTL_MS = 5000;
 const DEFAULT_CL_ID = 'default';
 const execFileAsync = promisify(execFile);
 
@@ -191,6 +192,8 @@ class GitContext extends EventEmitter {
       if (isSameOrChildPath(repo.root, fsPath) && (!best || repo.root.length > best.root.length)) best = repo;
     }
     if (best) return best;
+    const lastProbe = this._missingDirectoryProbes.get(path.dirname(fsPath));
+    if (lastProbe && Date.now() - lastProbe < MISSING_PROBE_TTL_MS) return null;
     const key = this.normalizeRoot(fsPath);
     if (this._ensurePromises.has(key)) return this._ensurePromises.get(key);
     const promise = (async () => {
@@ -229,8 +232,6 @@ class GitContext extends EventEmitter {
 
   async repoForFile(fsPath) {
     if (!fsPath) return this.activeRepo;
-    const lastProbe = this._missingDirectoryProbes.get(path.dirname(fsPath));
-    if (lastProbe && Date.now() - lastProbe < 5000) return null;
     return this.ensureRepoForFile(fsPath);
   }
 

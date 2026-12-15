@@ -204,15 +204,9 @@ class IdeaBlameController {
     this._lastCaretKey = key;
 
     const repo = await this.ctx.repoForFile(fsPath);
-    if (!repo) {
-      this.warnNoRepo(fsPath);
-      return;
-    }
+    if (!repo) return;
     const rel = repoRelativePath(repo.root, fsPath);
-    if (!rel) {
-      vscode.window.showWarningMessage(getMessages().pathOutsideRepo);
-      return;
-    }
+    if (!rel) return;
     const entries = await repo.getBlame(rel, undefined, { start: line, end: line });
     if (this._lastCaretKey !== key || editor.document.isClosed) return;
     if (!entries.length) {

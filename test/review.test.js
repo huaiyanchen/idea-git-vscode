@@ -23,6 +23,7 @@ const vscodeMock = {
       return { webview: { html: '', onDidReceiveMessage: () => ({ dispose() {} }) }, dispose() {} };
     },
     createdPanels: 0,
+    createTextEditorDecorationType: () => ({ dispose() {} }),
   },
   commands: {
     registered: new Map(),
@@ -40,6 +41,10 @@ const vscodeMock = {
     static file(fsPath) { return new Uri(fsPath); }
     static parse(value) { return { toString: () => value, with: () => ({}), path: new URL(value).pathname, query: new URL(value).search }; };
   },
+  ThemeColor: class { constructor(id) { this.id = id; } },
+  Range: class { constructor(a, b, c, d) { this.start = a; this.end = b; } },
+  Position: class { constructor(line, character) { this.line = line; this.character = character; } },
+  MarkdownString: class { appendMarkdown() {} },
 };
 Module._load = function (request, parent, isMain) {
   if (request === 'vscode') return vscodeMock;
@@ -275,9 +280,12 @@ test('nested repositories keep their lexical roots for stable persistence keys',
 });
 
 test('changelist and favorite keys migrate from the real path of v1.1.1', async () => {
-  const root = setupRepo();
+  const realRoot = setupRepo();
+  const root = `${realRoot}-link`;
+  fs.symlinkSync(realRoot, root, 'dir');
   const ctx = new GitContext({ workspaceState: { get: (_k, fallback) => fallback } });
-  const legacyRoot = fs.realpathSync(root);
+  const legacyRoot = fs.realpathSync(realRoot);
+  assert.notEqual(legacyRoot, root, 'the legacy root differs from the lexical root');
   ctx._changelists.assignments[`${legacyRoot}::a.txt`] = 'cl_legacy';
   ctx._changelists.lists.push({ id: 'cl_legacy', name: 'Legacy', comment: '' });
   ctx._favorites.add(`${legacyRoot}::main`);
@@ -354,6 +362,55 @@ test('failed repository probes are cached briefly per directory', async () => {
   ctx.dispose();
 });
 
+test('ensureRepoForFile reuses the negative probe instead of probing again', async () => {
+  const ctx = new GitContext({ workspaceState: { get: (_k, fallback) => fallback } });
+  ctx.repos = [];
+  let probes = 0;
+  ctx.findRepoRoot = async () => { probes += 1; return null; };
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-probe-'));
+  const first = path.join(directory, 'a.txt');
+  const second = path.join(directory, 'b.txt');
+  assert.equal(await ctx.ensureRepoForFile(first), null);
+  assert.equal(await ctx.ensureRepoForFile(second), null);
+  assert.equal(probes, 1, 'the second lookup reuses the negative probe');
+  assert.equal(await ctx.repoForFile(first), null);
+  assert.equal(probes, 1, 'repoForFile shares the same negative probe');
+  ctx.dispose();
+});
+
+test('concurrent file commands do not swallow each other’s message', async () => {
+  const warnings = [];
+  vscodeMock.window.showWarningMessage = (message) => { warnings.push(message); };
+  const deferred = {};
+  deferred.promise = new Promise((resolve) => { deferred.resolve = resolve; });
+  const registerAllCommands = loadCommands();
+  const ctx = {
+    repos: [],
+    activeRepo: null,
+    repoForFile: async () => null,
+    ensureRepoForFile: async (fsPath) => {
+      if (fsPath.endsWith('outside.txt')) {
+        await deferred.promise;
+        return null;
+      }
+      return { root: '/some/repo', state: { branch: 'main', refs: { local: [], remote: [], tags: [] } } };
+    },
+  };
+  registerAllCommands({ subscriptions: [] }, {
+    ctx,
+    commitPanel: {}, branchesProvider: {}, shelfProvider: {}, sidebarLog: {}, panelLog: {}, logManager: {}, blame: {}, output: {},
+  });
+  const outside = vscodeMock.commands.registered.get('ideaGit.stage');
+  const inside = vscodeMock.commands.registered.get('ideaGit.fileHistory');
+  const outsidePromise = outside(vscodeMock.Uri.file('/tmp/outside.txt'));
+  const insidePromise = inside(vscodeMock.Uri.file('/tmp/other/file.txt'));
+  await insidePromise;
+  deferred.resolve();
+  await outsidePromise;
+  assert.equal(warnings.length, 2, 'both commands report their own problem');
+  assert.equal(new Set(warnings).size, 2, 'the two messages differ');
+});
+
 test('symlinked workspace file commands keep repository-relative paths', async () => {
   const repoRoot = setupRepo();
   const link = `${repoRoot}-link`;
@@ -428,7 +485,7 @@ test('file command resolution awaits dynamic repository discovery', async () => 
   });
   await vscodeMock.commands.registered.get('ideaGit.fileHistory')(vscodeMock.Uri.file(deepFile));
   assert.equal(called, 1);
-  assert.equal(opened.repo.root, fs.realpathSync(repoRoot));
+  assert.equal(opened.repo.root, repoRoot, 'the dynamically discovered repository keeps its lexical root');
   assert.equal(opened.options.paths, 'deep/nested/file.txt');
   ctx.dispose();
 });
@@ -647,6 +704,124 @@ test('activation refreshes all views when a dynamic repository is registered', a
   global.setInterval = originalSetInterval;
   delete require.cache[contextPath];
   if (originalContext && require.cache[contextPath]) require.cache[contextPath].exports = originalContext;
+});
+
+test('activation passes the bottom panel log provider to the commands', async () => {
+  const providers = new Map();
+  let capturedServices = null;
+  const commandsPath = require.resolve('../src/commands');
+  const originalCommands = require.cache[commandsPath];
+  const extensionPath = require.resolve('../src/extension');
+  const originalExtension = require.cache[extensionPath];
+  delete require.cache[extensionPath];
+  require.cache[commandsPath] = {
+    id: commandsPath, filename: commandsPath, loaded: true,
+    exports: { registerAllCommands: (_extCtx, services) => { capturedServices = services; } },
+  };
+  const viewPath = require.resolve('../src/views/logView');
+  const originalView = require.cache[viewPath];
+  require.cache[viewPath] = {
+    id: viewPath, filename: viewPath, loaded: true,
+    exports: { SidebarLogViewProvider: class { refresh() {} } },
+  };
+  vscodeMock.EventEmitter = class { constructor() { this.event = () => {}; } fire() {} };
+  vscodeMock.workspace.workspaceFolders = [];
+  vscodeMock.workspace.registerTextDocumentContentProvider = () => ({ dispose() {} });
+  vscodeMock.workspace.onDidChangeWorkspaceFolders = () => ({ dispose() {} });
+  vscodeMock.workspace.onDidSaveTextDocument = () => ({ dispose() {} });
+  vscodeMock.window.registerFileDecorationProvider = () => ({ dispose() {} });
+  vscodeMock.window.registerWebviewViewProvider = (id, provider) => { providers.set(id, provider); return { dispose() {} }; };
+  vscodeMock.window.registerTreeDataProvider = () => ({ dispose() {} });
+  vscodeMock.window.onDidChangeActiveTextEditor = () => ({ dispose() {} });
+  vscodeMock.window.onDidChangeTextEditorSelection = () => ({ dispose() {} });
+  vscodeMock.window.onDidChangeWindowState = () => ({ dispose() {} });
+  vscodeMock.window.createOutputChannel = () => ({ appendLine() {}, show() {}, dispose() {} });
+  vscodeMock.window.createTextEditorDecorationType = () => ({ dispose() {} });
+  vscodeMock.window.createStatusBarItem = () => ({ show() {}, hide() {}, dispose() {} });
+  vscodeMock.StatusBarAlignment = { Left: 1 };
+  vscodeMock.ThemeColor = class {};
+  vscodeMock.MarkdownString = class {};
+  const originalSetInterval = global.setInterval;
+  global.setInterval = () => ({ unref() {} });
+  try {
+    const activate = loadExtension();
+    await activate({ subscriptions: [] });
+    assert.ok(capturedServices, 'the commands are registered with services');
+    assert.ok(capturedServices.panelLog, 'the bottom panel log provider is passed to the commands');
+    assert.equal(capturedServices.panelLog, providers.get('ideaGit.panelLog'));
+  } finally {
+    global.setInterval = originalSetInterval;
+    delete require.cache[commandsPath];
+    if (originalCommands) require.cache[commandsPath] = originalCommands;
+    delete require.cache[extensionPath];
+    if (originalExtension) require.cache[extensionPath] = originalExtension;
+    delete require.cache[viewPath];
+    if (originalView) require.cache[viewPath] = originalView;
+  }
+});
+
+test('the bottom panel log uses its own filtered context key', async () => {
+  const contextCalls = [];
+  const viewPath = require.resolve('../src/views/logView');
+  delete require.cache[viewPath];
+  const originalExecute = vscodeMock.commands.executeCommand;
+  vscodeMock.commands.executeCommand = async (...args) => {
+    contextCalls.push(args);
+    return undefined;
+  };
+  Module._load = function (request, parent, isMain) {
+    if (request === 'vscode') return vscodeMock;
+    return originalLoad.call(this, request, parent, isMain);
+  };
+  let SidebarLogViewProvider;
+  try {
+    ({ SidebarLogViewProvider } = require('../src/views/logView'));
+  } finally {
+    Module._load = originalLoad;
+  }
+  const ctx = { repos: [], activeRepo: null, _loadState: (_key, fallback) => fallback };
+  try {
+    const panel = new SidebarLogViewProvider(ctx, true);
+    panel.setFilter({ text: 'needle' });
+  } finally {
+    Module._load = originalLoad;
+    vscodeMock.commands.executeCommand = originalExecute;
+  }
+  const panelKeys = contextCalls.filter(([command]) => command === 'setContext').map(([, key]) => key);
+  assert.ok(panelKeys.includes('ideaGit.panelLogFiltered'), 'the panel sets its own context key');
+  assert.equal(panelKeys.includes('ideaGit.logFiltered'), false, 'the panel does not touch the sidebar key');
+});
+
+test('passive inline blame stays silent while an explicit annotate warns', async () => {
+  const warnings = [];
+  vscodeMock.window.showWarningMessage = (message) => { warnings.push(message); };
+  const blamePath = require.resolve('../src/ui/blame');
+  delete require.cache[blamePath];
+  const originalExecute = vscodeMock.commands.executeCommand;
+  vscodeMock.commands.executeCommand = async () => undefined;
+  Module._load = function (request, parent, isMain) {
+    if (request === 'vscode') return vscodeMock;
+    return originalLoad.call(this, request, parent, isMain);
+  };
+  let IdeaBlameController;
+  try {
+    ({ IdeaBlameController } = require('../src/ui/blame'));
+  } finally {
+    Module._load = originalLoad;
+    vscodeMock.commands.executeCommand = originalExecute;
+  }
+  const controller = new IdeaBlameController({ repoForFile: async () => null });
+  const editor = {
+    document: { uri: vscodeMock.Uri.file('/tmp/no-repo/file.txt'), lineCount: 10, isClosed: false },
+    selection: { active: { line: 2 } },
+    setDecorations() {},
+  };
+  await controller.updateCaretBlame(editor, true);
+  assert.equal(warnings.length, 0, 'the passive inline blame never warns');
+  await controller.toggleAnnotateFile(editor);
+  assert.equal(warnings.length, 1, 'the explicit annotate warns once');
+  await controller.toggleAnnotateFile(editor);
+  assert.equal(warnings.length, 1, 'the warning is not repeated for the same file');
 });
 
 test('English reset titles retain their mode qualifiers', () => {
