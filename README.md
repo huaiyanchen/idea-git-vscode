@@ -1,4 +1,4 @@
-# IDEA Git Workbench for VS Code (v1.1.0)
+# IDEA Git Workbench for VS Code (v1.1.1)
 
 在 VS Code / Cursor / Qoder 中完整复刻 **IntelliJ IDEA 的 Git 工具窗、工作流与快捷键习惯**。全部命令直连系统 `git` CLI，零外部运行时依赖，不与内置 Git 扩展抢占 SCM 视图。
 
@@ -6,10 +6,10 @@
 
 ### 直接安装 VSIX
 
-在 VS Code 中按 `Ctrl+Shift+P` → `Extensions: Install from VSIX…`，选择 `idea-git-workbench-1.1.0.vsix`，或命令行安装：
+在 VS Code 中按 `Ctrl+Shift+P` → `Extensions: Install from VSIX…`，选择 `idea-git-workbench-1.1.1.vsix`，或命令行安装：
 
 ```bash
-code --install-extension idea-git-workbench-1.1.0.vsix
+code --install-extension idea-git-workbench-1.1.1.vsix
 ```
 
 ### 本地开发与测试
@@ -17,7 +17,7 @@ code --install-extension idea-git-workbench-1.1.0.vsix
 ```bash
 npm run build      # 复制 src/ → out/
 npm test           # 运行全部 5 层自动化测试（解析器 / 真实 git / Commit 假 DOM / Log 假 DOM / activate 冒烟）
-npm run package    # 打包 dist/idea-git-workbench-1.1.0.vsix
+npm run package    # 打包 dist/idea-git-workbench-1.1.1.vsix
 npm run make-sample # 生成 sample/ 样例仓库用于 F5 调试
 ```
 
@@ -43,6 +43,14 @@ npm run make-sample # 生成 sample/ 样例仓库用于 F5 调试
   - **Update Project（`Ctrl+T`）**：多仓统一 Fetch + Merge/Rebase（带 `--autostash`）。
 - **Annotate / Blame（`Alt+B`）**：默认启用 `-w -M -C`，行内幽灵提示 + 全文件左侧槽注释，Hover 支持跳转 Git Log 与 **Annotate Previous Revision**；`Alt+Shift+H` 查看选中行历史（`git log -L`）。
 - **Shelf & Patch & Conflicts**：Shelf 支持 `Unshelve (Ctrl+Shift+U)`、`Create Patch…`、`Apply Patch…`、`Import Patch to Shelf…`；冲突解决器支持 `Accept Yours` / `Accept Theirs` / 打开合并编辑器。
+
+## v1.1.1 热修
+
+- 工作区是仓库子目录时自动向上登记父仓库，`ideaGit.scanSubfolders` 默认深度提升至 2，外部深层文件可通过 `ensureRepoForFile` 动态定位仓库。
+- Windows 路径按真实路径与大小写无关规则归一化，修复盘符大小写、目录大小写、空格和中文路径导致的仓库归属失败。
+- 恢复 Git 子菜单中的分支弹窗、重置 HEAD、管理远程与克隆入口。
+- 命令统一使用 `Git (IDEA)` 分类，英文/中文标题清理为各自语言的短名。
+- 侧栏 Git Log 与底部 Git 面板联动刷新、搜索、筛选和清除筛选。
 
 ## v1.1.0 更新
 

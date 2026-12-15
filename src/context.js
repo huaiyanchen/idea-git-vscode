@@ -2,9 +2,10 @@
 
 const fs = require('fs');
 const path = require('path');
+const { execFileSync } = require('child_process');
 const { EventEmitter } = require('events');
 const { Repo, resolveGitDir } = require('./git/repo');
-const { getConfig, isSameOrChildPath, normalizeRel } = require('./util');
+const { getConfig, isSameOrChildPath, normalizeRel, normalizePathForComparison } = require('./util');
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', 'target', '.venv', 'venv', '__pycache__', '.idea', '.vscode']);
 const MAX_REPOS = 24;
@@ -41,7 +42,7 @@ class GitContext extends EventEmitter {
   }
 
   discoverRepos(workspaceFolders = []) {
-    const depthLimit = Math.min(3, Math.max(0, Number(getConfig('scanSubfolders', 1))));
+    const depthLimit = Math.min(3, Math.max(0, Number(getConfig('scanSubfolders', 2))));
     const foundRoots = [];
     const seen = new Set();
 
@@ -69,6 +70,14 @@ class GitContext extends EventEmitter {
 
     for (const folder of workspaceFolders) {
       const fsPath = typeof folder === 'string' ? folder : folder.uri.fsPath;
+      const parentRoot = this.findRepoRoot(fsPath);
+      if (parentRoot) {
+        const resolved = this.normalizeRoot(parentRoot);
+        if (!seen.has(resolved)) {
+          seen.add(resolved);
+          foundRoots.push(resolved);
+        }
+      }
       scan(fsPath, 0);
     }
 
@@ -91,6 +100,60 @@ class GitContext extends EventEmitter {
     }
     this.emit('reposChanged', this.repos);
     return this.repos;
+  }
+
+  normalizeRoot(root) {
+    return normalizePathForComparison(root);
+  }
+
+  findRepoRoot(fsPath) {
+    if (!fsPath) return null;
+    let current = path.resolve(fsPath);
+    try {
+      if (fs.statSync(current).isFile()) current = path.dirname(current);
+    } catch {
+      current = path.dirname(current);
+    }
+    while (true) {
+      if (resolveGitDir(current)) return current;
+      const parent = path.dirname(current);
+      if (parent === current) break;
+      current = parent;
+    }
+    try {
+      const topLevel = execFileSync(getConfig('gitPath', 'git') || 'git', [
+        '-C', path.resolve(fsPath), 'rev-parse', '--show-toplevel',
+      ], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      return topLevel && resolveGitDir(topLevel) ? topLevel : null;
+    } catch {
+      return null;
+    }
+  }
+
+  registerRepo(root) {
+    const normalized = this.normalizeRoot(root);
+    const existing = this.repos.find((repo) => this.normalizeRoot(repo.root) === normalized);
+    if (existing) return existing;
+    const repo = new Repo(root);
+    repo.on('change', (ev) => this.emit('repoChange', ev));
+    this.repos.push(repo);
+    if (!this.activeRepo) this.activeRepo = repo;
+    this.emit('reposChanged', this.repos);
+    return repo;
+  }
+
+  ensureRepoForFile(fsPath) {
+    if (!fsPath) return null;
+    let best = null;
+    for (const repo of this.repos) {
+      if (isSameOrChildPath(repo.root, fsPath) && (!best || repo.root.length > best.root.length)) best = repo;
+    }
+    if (best) return best;
+    const root = this.findRepoRoot(fsPath);
+    if (!root) return null;
+    const repo = this.registerRepo(root);
+    repo.refresh().catch(() => {});
+    return repo;
   }
 
   async refreshAll(opts) {

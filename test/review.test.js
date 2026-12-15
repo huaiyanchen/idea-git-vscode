@@ -19,6 +19,11 @@ const vscodeMock = {
     showQuickPick: async () => undefined,
   },
   commands: {
+    registered: new Map(),
+    registerCommand: (id, fn) => {
+      vscodeMock.commands.registered.set(id, fn);
+      return { dispose: () => vscodeMock.commands.registered.delete(id) };
+    },
     executeCommand: async (...args) => {
       executedCommands.push(args);
       return undefined;
@@ -39,7 +44,9 @@ const shelfStore = require('../src/git/shelf');
 const { Repo } = require('../src/git/repo');
 const actions = require('../src/git/actions');
 const { LogSession, renderLogHtml, LOG_CLIENT_JS } = require('../src/ui/logPanel');
-Module._load = originalLoad;
+const { GitContext } = require('../src/context');
+const { isSameOrChildPath } = require('../src/util');
+const { registerAllCommands } = require('../src/commands');
 
 function git(root, ...args) {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
@@ -73,7 +80,101 @@ test('every Git submenu command is declared in contributes.commands', () => {
   }
   for (const item of pkg.contributes.menus['ideaGit.fileMenu']) {
     assert.ok(item.when, `submenu entry without when clause: ${item.command}`);
+    assert.notEqual(item.when, 'false', `submenu command hidden: ${item.command}`);
   }
+});
+
+test('manifest command titles use a shared category and clean bilingual short names', () => {
+  for (const cmd of pkg.contributes.commands) {
+    assert.equal(cmd.category, '%cmd.category%', `${cmd.command} missing shared category`);
+    const key = cmd.title.slice(1, -1);
+    assert.ok(en[key] && zh[key], `${cmd.command} title missing in locales`);
+    assert.equal(en[key].includes('Git (IDEA):'), false, `${cmd.command} en title keeps prefix`);
+    assert.equal(zh[key].includes('Git (IDEA):'), false, `${cmd.command} zh title keeps prefix`);
+    assert.equal(/\((?!Alt|Ctrl|Shift|HEAD)[A-Za-z][^)]*\)/.test(zh[key]), false, `${cmd.command} zh title mixes English`);
+  }
+  assert.equal(en['cmd.category'], 'Git (IDEA)');
+  assert.equal(zh['cmd.category'], 'Git (IDEA)');
+});
+
+test('packaged extension manifest and locale files remain aligned', () => {
+  const ignore = fs.readFileSync(path.join(__dirname, '..', '.vscodeignore'), 'utf8');
+  assert.equal(/^package\.nls(\.|$)/m.test(ignore), false, '.vscodeignore must not exclude package.nls files');
+  assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort());
+  const used = new Set();
+  JSON.stringify(pkg, (_key, value) => {
+    if (typeof value === 'string' && value.startsWith('%') && value.endsWith('%')) used.add(value.slice(1, -1));
+    return value;
+  });
+  for (const key of used) {
+    assert.ok(Object.hasOwn(en, key), `en nls missing ${key}`);
+    assert.ok(Object.hasOwn(zh, key), `zh nls missing ${key}`);
+  }
+});
+
+test('log commands update both sidebar and bottom panel providers', async () => {
+  const extCtx = { subscriptions: [] };
+  const repo = { root: '/repo', state: { branch: 'main', refs: { local: [], remote: [], tags: [] } }, refresh: async () => {} };
+  const makeLog = () => ({ filter: {}, refreshed: 0, cleared: 0, setFilter(patch) { Object.assign(this.filter, patch); }, refresh() { this.refreshed += 1; }, clearFilter() { this.cleared += 1; } });
+  const sidebarLog = makeLog();
+  const panelLog = makeLog();
+  registerAllCommands(extCtx, {
+    ctx: { repos: [repo], activeRepo: repo, refreshAll: async () => {}, setActiveRepo: () => {} },
+    commitPanel: { refresh: () => {} },
+    branchesProvider: { refresh: () => {} },
+    shelfProvider: { refresh: () => {} },
+    sidebarLog,
+    panelLog,
+    logManager: {},
+    blame: {},
+    output: {},
+  });
+  await vscodeMock.commands.registered.get('ideaGit.logFilterBranch')({ branch: { name: 'main' }, repo });
+  assert.equal(sidebarLog.filter.branch, '/repo::main');
+  assert.equal(panelLog.filter.branch, '/repo::main');
+  await vscodeMock.commands.registered.get('ideaGit.logClearFilter')();
+  assert.equal(sidebarLog.cleared, 1);
+  assert.equal(panelLog.cleared, 1);
+  await vscodeMock.commands.registered.get('ideaGit.refresh')();
+  assert.equal(sidebarLog.refreshed, 1);
+  assert.equal(panelLog.refreshed, 1);
+});
+
+test('discoverRepos registers parent repositories and depth-two nested repositories', () => {
+  const parent = setupRepo();
+  const workspaceSubdir = path.join(parent, 'nested', 'workspace');
+  const childRoot = path.join(workspaceSubdir, 'modules', 'child-repo');
+  fs.mkdirSync(childRoot, { recursive: true });
+  git(childRoot, 'init');
+  git(childRoot, 'config', 'user.email', 'test@example.com');
+  git(childRoot, 'config', 'user.name', 'Test');
+
+  const ctx = new GitContext({ workspaceState: { get: (_k, fallback) => fallback } });
+  ctx.discoverRepos([{ uri: { fsPath: workspaceSubdir } }]);
+  assert.ok(ctx.repos.some((repo) => isSameOrChildPath(repo.root, parent) && isSameOrChildPath(parent, repo.root)));
+  assert.ok(ctx.repos.some((repo) => isSameOrChildPath(repo.root, childRoot) && isSameOrChildPath(childRoot, repo.root)));
+  ctx.dispose();
+});
+
+test('ensureRepoForFile dynamically registers outside repository files idempotently', () => {
+  const repoRoot = setupRepo();
+  const deepFile = path.join(repoRoot, 'deep', 'nested', 'file.txt');
+  fs.mkdirSync(path.dirname(deepFile), { recursive: true });
+  fs.writeFileSync(deepFile, 'content\n');
+  const ctx = new GitContext({ workspaceState: { get: (_k, fallback) => fallback } });
+  ctx.repos = [];
+  const repo = ctx.ensureRepoForFile(deepFile);
+  assert.ok(repo, 'repo not registered');
+  assert.equal(path.resolve(repo.root), path.resolve(repoRoot));
+  assert.equal(ctx.ensureRepoForFile(deepFile), repo);
+  assert.equal(ctx.repos.length, 1);
+  ctx.dispose();
+});
+
+test('Windows path comparisons normalize drive letter, case, spaces and Chinese text', () => {
+  assert.ok(isSameOrChildPath('C:\\Work\\My Repo', 'c:\\work\\my repo\\中文 目录\\file.txt', 'win32'));
+  assert.ok(isSameOrChildPath('d:/多仓 库/目标', 'D:\\多仓 库\\目标\\src\\a.js', 'win32'));
+  assert.equal(isSameOrChildPath('C:\\Work\\RepoA', 'c:\\work\\repo-ab\\file.txt', 'win32'), false);
 });
 
 test('every declared command is registered exactly once in src/commands.js', () => {
@@ -304,3 +405,5 @@ test('the commit details contain author time, committer, branches and the file t
   assert.ok(details.detail.fileTree, 'the file tree is part of the details');
   assert.equal(details.detail.fileTree.children.length, 1);
 });
+
+Module._load = originalLoad;

@@ -46,7 +46,7 @@ class SidebarLogViewProvider {
       this.filter.text || this.filter.author || this.filter.since || this.filter.until ||
       this.filter.paths || this.filter.noMerges || (this.filter.branch && this.filter.branch !== '__ALL__')
     );
-    vscode.commands.executeCommand('setContext', 'ideaGit.logFiltered', filtered);
+    vscode.commands.executeCommand('setContext', this.panelMode ? 'ideaGit.panelLogFiltered' : 'ideaGit.logFiltered', filtered);
     if (this.view) {
       const parts = [];
       if (this.filter.branch && this.filter.branch !== '__ALL__') parts.push(this.filter.branch.split('::').pop());

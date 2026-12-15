@@ -18,7 +18,7 @@ const { getLocale, getMessages } = require('./i18n');
 const shelfStore = require('./git/shelf');
 
 function registerAllCommands(extCtx, services) {
-  const { ctx, commitPanel, branchesProvider, shelfProvider, sidebarLog, logManager, blame, output } = services;
+  const { ctx, commitPanel, branchesProvider, shelfProvider, sidebarLog, panelLog, logManager, blame, output } = services;
 
   const reg = (id, fn) => {
     const disp = vscode.commands.registerCommand(id, async (...args) => {
@@ -53,6 +53,23 @@ function registerAllCommands(extCtx, services) {
     return best;
   };
 
+  const visibleLogTargets = () => {
+    const targets = [];
+    if (sidebarLog?.view?.visible) targets.push(sidebarLog);
+    if (panelLog?.view?.visible) targets.push(panelLog);
+    if (targets.length) return targets;
+    return [sidebarLog, panelLog].filter(Boolean);
+  };
+
+  const refreshLogs = () => {
+    sidebarLog?.refresh();
+    panelLog?.refresh();
+  };
+
+  const applyLogFilter = (patch) => {
+    for (const target of visibleLogTargets()) target.setFilter(patch);
+  };
+
   const resolveActiveFile = (arg) => {
     if (arg?.repoRoot && arg?.relPath) {
       const repo = ctx.repos.find((r) => r.root === arg.repoRoot);
@@ -63,7 +80,7 @@ function registerAllCommands(extCtx, services) {
     }
     const uri = arg instanceof vscode.Uri ? arg : vscode.window.activeTextEditor?.document?.uri;
     if (!uri || uri.scheme !== 'file') return null;
-    const repo = repoOwningFile(uri.fsPath);
+    const repo = repoOwningFile(uri.fsPath) || ctx.ensureRepoForFile(uri.fsPath);
     if (!repo) return null;
     return { repo, relPath: normalizeRel(path.relative(repo.root, uri.fsPath)), absPath: uri.fsPath };
   };
@@ -134,7 +151,7 @@ function registerAllCommands(extCtx, services) {
     commitPanel.refresh(true);
     branchesProvider.refresh();
     shelfProvider.refresh();
-    sidebarLog.refresh();
+    refreshLogs();
   });
 
   // IDEA Alt+` (macOS Ctrl+V) VCS Operations Popup
@@ -870,18 +887,20 @@ function registerAllCommands(extCtx, services) {
     const repo = arg?.repo || ctx.activeRepo || ctx.repos[0];
     if (!repo) return;
     ctx.setActiveRepo(repo);
-    sidebarLog.setFilter({ branch: `${repo.root}::${name}` });
+    applyLogFilter({ branch: `${repo.root}::${name}` });
   });
   reg('ideaGit.logSearch', async () => {
-    const text = await vscode.window.showInputBox({ prompt: '搜索提交说明或提交 SHA', value: sidebarLog.filter.text });
-    if (text !== undefined) sidebarLog.setFilter({ text });
+    const text = await vscode.window.showInputBox({ prompt: '搜索提交说明或提交 SHA', value: (sidebarLog?.filter || panelLog?.filter || {}).text });
+    if (text !== undefined) applyLogFilter({ text });
   });
   reg('ideaGit.logFilter', async () => {
-    const author = await vscode.window.showInputBox({ prompt: '按作者过滤（留空清除）', value: sidebarLog.filter.author });
-    if (author !== undefined) sidebarLog.setFilter({ author });
+    const author = await vscode.window.showInputBox({ prompt: '按作者过滤（留空清除）', value: (sidebarLog?.filter || panelLog?.filter || {}).author });
+    if (author !== undefined) applyLogFilter({ author });
   });
-  reg('ideaGit.logClearFilter', () => sidebarLog.clearFilter());
-  reg('ideaGit.logLoadMore', () => sidebarLog.refresh());
+  reg('ideaGit.logClearFilter', () => {
+    for (const target of visibleLogTargets()) target.clearFilter();
+  });
+  reg('ideaGit.logLoadMore', () => refreshLogs());
 
   reg('ideaGit.commitShowDetails', async (arg) => {
     const repo = await pickRepo(arg);

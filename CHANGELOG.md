@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.1
+
+- Discover parent repositories when a workspace folder is inside a Git repository, scan nested repositories two levels deep by default, and dynamically register a repository for files outside the known roots.
+- Normalize paths with real paths and case-insensitive Windows comparisons so files with drive-letter, casing, spaces or Chinese path differences resolve to the owning repository.
+- Restore the hidden Branches popup, Reset HEAD, Manage Remotes and Clone entries in the native Git submenu.
+- Add a shared `Git (IDEA)` command category and clean English/Chinese command titles without repeated prefixes or mixed-locale labels.
+- Synchronize Log refresh, search and filters between the sidebar Git Log and the bottom Git panel, with separate filtered context keys.
+
 ## 1.0.2
 
 - Full pure-JS zero-dependency implementation of IntelliJ IDEA Git workflows for VS Code / Cursor / Qoder.

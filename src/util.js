@@ -2,6 +2,7 @@
 
 const path = require('path');
 const crypto = require('crypto');
+const fs = require('fs');
 
 function getVscode() {
   try {
@@ -80,8 +81,23 @@ function relativeTime(iso) {
   return formatDate(iso).slice(0, 10);
 }
 
-function isSameOrChildPath(parentDir, targetPath) {
-  const rel = path.relative(parentDir, targetPath);
+function normalizePathForComparison(input, platform = process.platform) {
+  let value = path.resolve(String(input || ''));
+  try {
+    const realpath = fs.realpathSync.native || fs.realpathSync;
+    value = realpath(value);
+  } catch {
+    // Keep the lexical path for missing files and synthetic Windows paths.
+  }
+  if (platform === 'win32') value = value.replace(/\//g, '\\').toLowerCase();
+  return value;
+}
+
+function isSameOrChildPath(parentDir, targetPath, platform = process.platform) {
+  const pathApi = platform === 'win32' ? path.win32 : path;
+  const parent = normalizePathForComparison(parentDir, platform);
+  const target = normalizePathForComparison(targetPath, platform);
+  const rel = pathApi.relative(parent, target);
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
@@ -95,5 +111,6 @@ module.exports = {
   shortSha,
   formatDate,
   relativeTime,
+  normalizePathForComparison,
   isSameOrChildPath,
 };

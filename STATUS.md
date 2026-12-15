@@ -47,7 +47,15 @@
 - Log 回归：恢复历史编辑、Squash/Rebase、Reset、文件 Cherry-Pick/Get/History、复制路径、详情双时间与键盘导航。
 - `test/workbench.test.js`、`test/review.test.js`、`test/p2.test.js`、`test/blame.test.js`、`test/round4.test.js`、`test/round5.test.js`、`test/round6.test.js` 覆盖清单、双语键集一致性（含运行时 `src/i18n.js` 词典取值）、命令注册集合、多仓模型、目录树、提交图、对比模型与面板渲染、Shelf 存储、选区历史解析、Blame 参数与热力分档、冲突合并流程、日志分页（loadMore/hasMore）与删除态搁置；当前共 64 项。
 
-## 5. 复核修复记录（第二轮）
+## 5. v1.1.1 热修记录（2026-12-15）
+
+- 仓库发现：`discoverRepos` 支持从工作区子目录向上登记父仓库，默认向下扫描深度提升到 2；新增幂等 `ensureRepoForFile`，资源管理器中的外部/深层文件可动态注册正确仓库。
+- 路径归一化：优先使用真实路径，Windows 比较忽略盘符与目录大小写，并覆盖空格和中文路径场景。
+- 菜单与本地化：恢复 4 个被 `when: "false"` 隐藏的 Git 子菜单项；所有命令统一 `%cmd.category%`，清理中英命令标题并保持 en/zh 键集一致。
+- 底部面板联动：`panelLog` 进入命令服务，Log 刷新、搜索、筛选、清除筛选和按分支筛选会同步作用到侧栏与底部面板，两个视图使用独立筛选上下文键。
+- 验证：`npm test` 70/70 通过，`npm run build` 通过；VSIX 打包并解包确认包含 `extension/package.nls.zh-cn.json`。
+
+## 6. 复核修复记录（第二轮）
 
 - 修复 Log 面板内联脚本多余 `+` 与重复 `acquireVsCodeApi`，分栏拖拽与宽度持久化恢复生效。
 - 选区历史改用 `\x00` 分隔解析，先执行 Git 再开面板；Shelf 改用 `git add -N` 生成标准补丁并区分新增/修改。
@@ -55,14 +63,14 @@
 - 侧边栏 Log 回到单仓口径并恢复 `ideaGit.logFiltered` 与筛选摘要；分支树补齐 ahead/behind/gone。
 - Shelf 视图与 unshelvePick 统一读补丁搁置，标准 git stash 单列一组；菜单 when 条件与快捷键补齐 IDEA 约定。
 
-## 6. 第三轮审查修复
+## 7. 第三轮审查修复
 
 - 测试与行尾：`.gitattributes` 统一 LF，Webview 解析正则兼容 CRLF，仓库测试固定 `core.autocrlf` 并使用实际分支名。
 - Blame：热力图按 8 档量化、作者色相稳定映射、`-w/-M/-C` 独立开关、Show Diff 走 `repoRoot` 解析仓库。
 - 冲突：仅保留「保留冲突两侧」语义并先打开文件，合并编辑器打开失败时回落三方 diff，`mergeEditorAvailable` 用后复位。
 - 比较与历史：Compare Versions 与 Squash 按提交时间排序，对比视图本地化并使用目录树，右侧文件支持反向撤销且错误提示本地化。
 
-## 7. 后续可选增强清单
+## 8. 后续可选增强清单
 
 1. **扩展自动化测试覆盖**：目前已有清单冒烟与解析器/缓存单元测试（11 项），后续可补充真实临时仓库的 `git` 写操作测试（`actions.js`）以及 Commit / Log 面板假 DOM 交互测试。
 2. **历史归档资料**：早期未随 VSIX 打包的参考截图与过程笔记（`docs/idea-vcs-features.md`、`docs/reference/`、`research/screenshots/`、`SESSION.md`）按需补录即可，不影响开发与发布。

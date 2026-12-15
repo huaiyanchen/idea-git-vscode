@@ -2,7 +2,7 @@
   "name": "idea-git-workbench",
   "displayName": "IDEA Git Workbench",
   "description": "完整复刻 IntelliJ IDEA Git 工作流与操作习惯 — Commit(多Changelist/块级提交/Amend) / Git Log(矢量分叉图/历史改写/交互变基) / Branches(Smart Checkout/收藏/Worktree) / Push对话框 / Shelf / Patch / Blame(-w -M -C)，纯系统 git CLI 实现。",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "publisher": "huaiyanchen",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -120,540 +120,668 @@
       {
         "command": "ideaGit.refresh",
         "title": "%cmd.ideaGit.refresh%",
-        "icon": "$(refresh)"
+        "icon": "$(refresh)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.stage",
         "title": "%cmd.ideaGit.stage%",
-        "icon": "$(add)"
+        "icon": "$(add)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.unstage",
         "title": "%cmd.ideaGit.unstage%",
-        "icon": "$(remove)"
+        "icon": "$(remove)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.discard",
         "title": "%cmd.ideaGit.discard%",
-        "icon": "$(discard)"
+        "icon": "$(discard)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.stageAll",
         "title": "%cmd.ideaGit.stageAll%",
-        "icon": "$(add)"
+        "icon": "$(add)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.unstageAll",
         "title": "%cmd.ideaGit.unstageAll%",
-        "icon": "$(remove)"
+        "icon": "$(remove)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.discardAll",
-        "title": "%cmd.ideaGit.discardAll%"
+        "title": "%cmd.ideaGit.discardAll%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.openFile",
-        "title": "%cmd.ideaGit.openFile%"
+        "title": "%cmd.ideaGit.openFile%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.diff",
-        "title": "%cmd.ideaGit.diff%"
+        "title": "%cmd.ideaGit.diff%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.diffHead",
-        "title": "%cmd.ideaGit.diffHead%"
+        "title": "%cmd.ideaGit.diffHead%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.diffIndex",
-        "title": "%cmd.ideaGit.diffIndex%"
+        "title": "%cmd.ideaGit.diffIndex%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.diffWithRevision",
-        "title": "%cmd.ideaGit.diffWithRevision%"
+        "title": "%cmd.ideaGit.diffWithRevision%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.diffCommitFile",
-        "title": "%cmd.ideaGit.diffCommitFile%"
+        "title": "%cmd.ideaGit.diffCommitFile%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.diffStashFile",
-        "title": "%cmd.ideaGit.diffStashFile%"
+        "title": "%cmd.ideaGit.diffStashFile%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.fileHistory",
-        "title": "%cmd.ideaGit.fileHistory%"
+        "title": "%cmd.ideaGit.fileHistory%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.fileHistorySelection",
-        "title": "%cmd.ideaGit.fileHistorySelection%"
+        "title": "%cmd.ideaGit.fileHistorySelection%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.blameToggle",
-        "title": "%cmd.ideaGit.blameToggle%"
+        "title": "%cmd.ideaGit.blameToggle%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.annotateFile",
-        "title": "%cmd.ideaGit.annotateFile%"
+        "title": "%cmd.ideaGit.annotateFile%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.annotatePreviousRevision",
-        "title": "%cmd.ideaGit.annotatePreviousRevision%"
+        "title": "%cmd.ideaGit.annotatePreviousRevision%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commit",
         "title": "%cmd.ideaGit.commit%",
-        "icon": "$(check)"
+        "icon": "$(check)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitAmend",
         "title": "%cmd.ideaGit.commitAmend%",
-        "icon": "$(check)"
+        "icon": "$(check)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitAndPush",
         "title": "%cmd.ideaGit.commitAndPush%",
-        "icon": "$(rocket)"
+        "icon": "$(rocket)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitPartial",
-        "title": "%cmd.ideaGit.commitPartial%"
+        "title": "%cmd.ideaGit.commitPartial%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.amendToggle",
-        "title": "%cmd.ideaGit.amendToggle%"
+        "title": "%cmd.ideaGit.amendToggle%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.changelistNew",
-        "title": "%cmd.ideaGit.changelistNew%"
+        "title": "%cmd.ideaGit.changelistNew%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.changelistSetActive",
-        "title": "%cmd.ideaGit.changelistSetActive%"
+        "title": "%cmd.ideaGit.changelistSetActive%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.changelistMoveTo",
-        "title": "%cmd.ideaGit.changelistMoveTo%"
+        "title": "%cmd.ideaGit.changelistMoveTo%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.changelistRename",
-        "title": "%cmd.ideaGit.changelistRename%"
+        "title": "%cmd.ideaGit.changelistRename%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.changelistDelete",
-        "title": "%cmd.ideaGit.changelistDelete%"
+        "title": "%cmd.ideaGit.changelistDelete%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.push",
-        "title": "%cmd.ideaGit.push%"
+        "title": "%cmd.ideaGit.push%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.pushCurrent",
-        "title": "%cmd.ideaGit.pushCurrent%"
+        "title": "%cmd.ideaGit.pushCurrent%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.forcePush",
-        "title": "%cmd.ideaGit.forcePush%"
+        "title": "%cmd.ideaGit.forcePush%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.pushTags",
-        "title": "%cmd.ideaGit.pushTags%"
+        "title": "%cmd.ideaGit.pushTags%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.fetch",
-        "title": "%cmd.ideaGit.fetch%"
+        "title": "%cmd.ideaGit.fetch%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.fetchAllRepos",
-        "title": "%cmd.ideaGit.fetchAllRepos%"
+        "title": "%cmd.ideaGit.fetchAllRepos%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.pull",
-        "title": "%cmd.ideaGit.pull%"
+        "title": "%cmd.ideaGit.pull%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.pullRebase",
-        "title": "%cmd.ideaGit.pullRebase%"
+        "title": "%cmd.ideaGit.pullRebase%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.pullDialog",
-        "title": "%cmd.ideaGit.pullDialog%"
+        "title": "%cmd.ideaGit.pullDialog%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.updateProject",
-        "title": "%cmd.ideaGit.updateProject%"
+        "title": "%cmd.ideaGit.updateProject%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchCheckout",
-        "title": "%cmd.ideaGit.branchCheckout%"
+        "title": "%cmd.ideaGit.branchCheckout%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchCheckoutAndRebase",
-        "title": "%cmd.ideaGit.branchCheckoutAndRebase%"
+        "title": "%cmd.ideaGit.branchCheckoutAndRebase%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchCreate",
-        "title": "%cmd.ideaGit.branchCreate%"
+        "title": "%cmd.ideaGit.branchCreate%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchDelete",
         "title": "%cmd.ideaGit.branchDelete%",
-        "icon": "$(trash)"
+        "icon": "$(trash)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchRename",
-        "title": "%cmd.ideaGit.branchRename%"
+        "title": "%cmd.ideaGit.branchRename%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchMerge",
-        "title": "%cmd.ideaGit.branchMerge%"
+        "title": "%cmd.ideaGit.branchMerge%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchRebase",
-        "title": "%cmd.ideaGit.branchRebase%"
+        "title": "%cmd.ideaGit.branchRebase%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchPullMerge",
-        "title": "%cmd.ideaGit.branchPullMerge%"
+        "title": "%cmd.ideaGit.branchPullMerge%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchPullRebase",
-        "title": "%cmd.ideaGit.branchPullRebase%"
+        "title": "%cmd.ideaGit.branchPullRebase%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchCompare",
-        "title": "%cmd.ideaGit.branchCompare%"
+        "title": "%cmd.ideaGit.branchCompare%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchUpdate",
         "title": "%cmd.ideaGit.branchUpdate%",
-        "icon": "$(cloud-download)"
+        "icon": "$(cloud-download)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchSetUpstream",
-        "title": "%cmd.ideaGit.branchSetUpstream%"
+        "title": "%cmd.ideaGit.branchSetUpstream%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchDiffWorkingTree",
-        "title": "%cmd.ideaGit.branchDiffWorkingTree%"
+        "title": "%cmd.ideaGit.branchDiffWorkingTree%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchGetFile",
-        "title": "%cmd.ideaGit.branchGetFile%"
+        "title": "%cmd.ideaGit.branchGetFile%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchToggleFavorite",
-        "title": "%cmd.ideaGit.branchToggleFavorite%"
+        "title": "%cmd.ideaGit.branchToggleFavorite%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchCopyName",
-        "title": "%cmd.ideaGit.branchCopyName%"
+        "title": "%cmd.ideaGit.branchCopyName%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchShowLog",
-        "title": "%cmd.ideaGit.branchShowLog%"
+        "title": "%cmd.ideaGit.branchShowLog%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.showIncomingOutgoing",
-        "title": "%cmd.ideaGit.showIncomingOutgoing%"
+        "title": "%cmd.ideaGit.showIncomingOutgoing%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.remotesManage",
-        "title": "%cmd.ideaGit.remotesManage%"
+        "title": "%cmd.ideaGit.remotesManage%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.worktreeManage",
-        "title": "%cmd.ideaGit.worktreeManage%"
+        "title": "%cmd.ideaGit.worktreeManage%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.logSearch",
         "title": "%cmd.ideaGit.logSearch%",
-        "icon": "$(search)"
+        "icon": "$(search)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.logFilter",
         "title": "%cmd.ideaGit.logFilter%",
-        "icon": "$(filter)"
+        "icon": "$(filter)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.logClearFilter",
         "title": "%cmd.ideaGit.logClearFilter%",
-        "icon": "$(clear-all)"
+        "icon": "$(clear-all)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.logLoadMore",
-        "title": "%cmd.ideaGit.logLoadMore%"
+        "title": "%cmd.ideaGit.logLoadMore%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.openLogTab",
         "title": "%cmd.ideaGit.openLogTab%",
-        "icon": "$(list-ordered)"
+        "icon": "$(list-ordered)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.logFilterBranch",
-        "title": "%cmd.ideaGit.logFilterBranch%"
+        "title": "%cmd.ideaGit.logFilterBranch%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitShowDetails",
-        "title": "%cmd.ideaGit.commitShowDetails%"
+        "title": "%cmd.ideaGit.commitShowDetails%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitCopySha",
-        "title": "%cmd.ideaGit.commitCopySha%"
+        "title": "%cmd.ideaGit.commitCopySha%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitCherryPick",
-        "title": "%cmd.ideaGit.commitCherryPick%"
+        "title": "%cmd.ideaGit.commitCherryPick%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitCherryPickNoCommit",
-        "title": "%cmd.ideaGit.commitCherryPickNoCommit%"
+        "title": "%cmd.ideaGit.commitCherryPickNoCommit%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitCherryPickFiles",
-        "title": "%cmd.ideaGit.commitCherryPickFiles%"
+        "title": "%cmd.ideaGit.commitCherryPickFiles%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitRevert",
-        "title": "%cmd.ideaGit.commitRevert%"
+        "title": "%cmd.ideaGit.commitRevert%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitUndo",
-        "title": "%cmd.ideaGit.commitUndo%"
+        "title": "%cmd.ideaGit.commitUndo%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitReword",
-        "title": "%cmd.ideaGit.commitReword%"
+        "title": "%cmd.ideaGit.commitReword%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitDrop",
-        "title": "%cmd.ideaGit.commitDrop%"
+        "title": "%cmd.ideaGit.commitDrop%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitFixup",
-        "title": "%cmd.ideaGit.commitFixup%"
+        "title": "%cmd.ideaGit.commitFixup%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitSquash",
-        "title": "%cmd.ideaGit.commitSquash%"
+        "title": "%cmd.ideaGit.commitSquash%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitPushUpTo",
-        "title": "%cmd.ideaGit.commitPushUpTo%"
+        "title": "%cmd.ideaGit.commitPushUpTo%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitCreateBranch",
-        "title": "%cmd.ideaGit.commitCreateBranch%"
+        "title": "%cmd.ideaGit.commitCreateBranch%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitCreateTag",
-        "title": "%cmd.ideaGit.commitCreateTag%"
+        "title": "%cmd.ideaGit.commitCreateTag%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitResetSoft",
-        "title": "%cmd.ideaGit.commitResetSoft%"
+        "title": "%cmd.ideaGit.commitResetSoft%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitResetMixed",
-        "title": "%cmd.ideaGit.commitResetMixed%"
+        "title": "%cmd.ideaGit.commitResetMixed%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitResetKeep",
-        "title": "%cmd.ideaGit.commitResetKeep%"
+        "title": "%cmd.ideaGit.commitResetKeep%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitResetHard",
-        "title": "%cmd.ideaGit.commitResetHard%"
+        "title": "%cmd.ideaGit.commitResetHard%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitBrowseFiles",
-        "title": "%cmd.ideaGit.commitBrowseFiles%"
+        "title": "%cmd.ideaGit.commitBrowseFiles%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.tagCreate",
-        "title": "%cmd.ideaGit.tagCreate%"
+        "title": "%cmd.ideaGit.tagCreate%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.tagDelete",
         "title": "%cmd.ideaGit.tagDelete%",
-        "icon": "$(trash)"
+        "icon": "$(trash)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.tagCheckout",
-        "title": "%cmd.ideaGit.tagCheckout%"
+        "title": "%cmd.ideaGit.tagCheckout%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.stashPush",
         "title": "%cmd.ideaGit.stashPush%",
-        "icon": "$(save)"
+        "icon": "$(save)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.stashApply",
-        "title": "%cmd.ideaGit.stashApply%"
+        "title": "%cmd.ideaGit.stashApply%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.stashPop",
-        "title": "%cmd.ideaGit.stashPop%"
+        "title": "%cmd.ideaGit.stashPop%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.stashDrop",
         "title": "%cmd.ideaGit.stashDrop%",
-        "icon": "$(trash)"
+        "icon": "$(trash)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.stashDiff",
-        "title": "%cmd.ideaGit.stashDiff%"
+        "title": "%cmd.ideaGit.stashDiff%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.stashFromBranch",
-        "title": "%cmd.ideaGit.stashFromBranch%"
+        "title": "%cmd.ideaGit.stashFromBranch%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.unshelvePick",
-        "title": "%cmd.ideaGit.unshelvePick%"
+        "title": "%cmd.ideaGit.unshelvePick%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.patchCreate",
-        "title": "%cmd.ideaGit.patchCreate%"
+        "title": "%cmd.ideaGit.patchCreate%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.patchApply",
-        "title": "%cmd.ideaGit.patchApply%"
+        "title": "%cmd.ideaGit.patchApply%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.patchImportToShelf",
-        "title": "%cmd.ideaGit.patchImportToShelf%"
+        "title": "%cmd.ideaGit.patchImportToShelf%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.rebaseInteractive",
-        "title": "%cmd.ideaGit.rebaseInteractive%"
+        "title": "%cmd.ideaGit.rebaseInteractive%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.rebaseContinue",
-        "title": "%cmd.ideaGit.rebaseContinue%"
+        "title": "%cmd.ideaGit.rebaseContinue%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.rebaseSkip",
-        "title": "%cmd.ideaGit.rebaseSkip%"
+        "title": "%cmd.ideaGit.rebaseSkip%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.rebaseAbort",
-        "title": "%cmd.ideaGit.rebaseAbort%"
+        "title": "%cmd.ideaGit.rebaseAbort%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.mergeContinue",
-        "title": "%cmd.ideaGit.mergeContinue%"
+        "title": "%cmd.ideaGit.mergeContinue%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.mergeAbort",
-        "title": "%cmd.ideaGit.mergeAbort%"
+        "title": "%cmd.ideaGit.mergeAbort%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.operationMenu",
         "title": "%cmd.ideaGit.operationMenu%",
-        "icon": "$(sync)"
+        "icon": "$(sync)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.resolveConflicts",
         "title": "%cmd.ideaGit.resolveConflicts%",
-        "icon": "$(git-merge)"
+        "icon": "$(git-merge)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.conflictAcceptYours",
-        "title": "%cmd.ideaGit.conflictAcceptYours%"
+        "title": "%cmd.ideaGit.conflictAcceptYours%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.conflictAcceptTheirs",
-        "title": "%cmd.ideaGit.conflictAcceptTheirs%"
+        "title": "%cmd.ideaGit.conflictAcceptTheirs%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.showConsole",
-        "title": "%cmd.ideaGit.showConsole%"
+        "title": "%cmd.ideaGit.showConsole%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.openCommitToolWindow",
         "title": "%cmd.ideaGit.openCommitToolWindow%",
-        "icon": "$(check)"
+        "icon": "$(check)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.openGitToolWindow",
         "title": "%cmd.ideaGit.openGitToolWindow%",
-        "icon": "$(git-branch)"
+        "icon": "$(git-branch)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitDialog",
         "title": "%cmd.ideaGit.commitDialog%",
-        "icon": "$(check)"
+        "icon": "$(check)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.branchesPopup",
         "title": "%cmd.ideaGit.branchesPopup%",
-        "icon": "$(git-branch)"
+        "icon": "$(git-branch)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.vcsOperations",
-        "title": "%cmd.ideaGit.vcsOperations%"
+        "title": "%cmd.ideaGit.vcsOperations%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.pushDialog",
         "title": "%cmd.ideaGit.pushDialog%",
-        "icon": "$(arrow-up)"
+        "icon": "$(arrow-up)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.rollbackFile",
-        "title": "%cmd.ideaGit.rollbackFile%"
+        "title": "%cmd.ideaGit.rollbackFile%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.generateCommitMessage",
         "title": "%cmd.ideaGit.generateCommitMessage%",
-        "icon": "$(sparkle)"
+        "icon": "$(sparkle)",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.commitFile",
-        "title": "%cmd.ideaGit.commitFile%"
+        "title": "%cmd.ideaGit.commitFile%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.compareWithBranchOrTag",
-        "title": "%cmd.ideaGit.compareWithBranchOrTag%"
+        "title": "%cmd.ideaGit.compareWithBranchOrTag%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.showCurrentRevision",
-        "title": "%cmd.ideaGit.showCurrentRevision%"
+        "title": "%cmd.ideaGit.showCurrentRevision%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.resetHeadDialog",
-        "title": "%cmd.ideaGit.resetHeadDialog%"
+        "title": "%cmd.ideaGit.resetHeadDialog%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.cloneRepo",
-        "title": "%cmd.ideaGit.cloneRepo%"
+        "title": "%cmd.ideaGit.cloneRepo%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.compareVersions",
-        "title": "%cmd.ideaGit.compareVersions%"
+        "title": "%cmd.ideaGit.compareVersions%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.revertSelectedChanges",
-        "title": "%cmd.ideaGit.revertSelectedChanges%"
+        "title": "%cmd.ideaGit.revertSelectedChanges%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.blameOptions",
-        "title": "%cmd.ideaGit.blameOptions%"
+        "title": "%cmd.ideaGit.blameOptions%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.shelfUnshelve",
-        "title": "%cmd.ideaGit.shelfUnshelve%"
+        "title": "%cmd.ideaGit.shelfUnshelve%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.shelfUnshelveRemove",
-        "title": "%cmd.ideaGit.shelfUnshelveRemove%"
+        "title": "%cmd.ideaGit.shelfUnshelveRemove%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.shelfDrop",
-        "title": "%cmd.ideaGit.shelfDrop%"
+        "title": "%cmd.ideaGit.shelfDrop%",
+        "category": "%cmd.category%"
       },
       {
         "command": "ideaGit.shelfDiffFile",
-        "title": "%cmd.ideaGit.shelfDiffFile%"
+        "title": "%cmd.ideaGit.shelfDiffFile%",
+        "category": "%cmd.category%"
       }
     ],
     "keybindings": [
@@ -873,17 +1001,17 @@
         },
         {
           "command": "ideaGit.logSearch",
-          "when": "view == ideaGit.log",
+          "when": "view == ideaGit.log || view == ideaGit.panelLog",
           "group": "navigation@0"
         },
         {
           "command": "ideaGit.logFilter",
-          "when": "view == ideaGit.log",
+          "when": "view == ideaGit.log || view == ideaGit.panelLog",
           "group": "navigation@1"
         },
         {
           "command": "ideaGit.logClearFilter",
-          "when": "view == ideaGit.log && ideaGit.logFiltered",
+          "when": "(view == ideaGit.log && ideaGit.logFiltered) || (view == ideaGit.panelLog && ideaGit.panelLogFiltered)",
           "group": "navigation@2"
         },
         {
@@ -1175,7 +1303,7 @@
         {
           "command": "ideaGit.branchesPopup",
           "group": "5_git@1",
-          "when": "false"
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.branchCreate",
@@ -1190,7 +1318,7 @@
         {
           "command": "ideaGit.resetHeadDialog",
           "group": "5_git@4",
-          "when": "false"
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.stashPush",
@@ -1205,12 +1333,12 @@
         {
           "command": "ideaGit.remotesManage",
           "group": "7_git@1",
-          "when": "false"
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.cloneRepo",
           "group": "7_git@2",
-          "when": "false"
+          "when": "ideaGit.repository"
         }
       ],
       "explorer/context": [
@@ -1273,7 +1401,7 @@
         },
         "ideaGit.scanSubfolders": {
           "type": "number",
-          "default": 1,
+          "default": 2,
           "minimum": 0,
           "maximum": 3,
           "description": "%cfg.ideaGit.scanSubfolders%"

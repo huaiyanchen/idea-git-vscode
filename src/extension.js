@@ -80,6 +80,7 @@ async function activate(extCtx) {
     branchesProvider,
     shelfProvider,
     sidebarLog,
+    panelLog,
     logManager,
     blame,
     output,
@@ -108,7 +109,7 @@ async function activate(extCtx) {
     }),
     vscode.window.onDidChangeActiveTextEditor((ed) => {
       if (ed && ed.document.uri.scheme === 'file') {
-        const repo = ctx.repoForFile(ed.document.uri.fsPath);
+        const repo = ctx.ensureRepoForFile(ed.document.uri.fsPath);
         if (repo) ctx.setActiveRepo(repo);
         blame.updateCaretBlame(ed);
       }
