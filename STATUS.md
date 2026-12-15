@@ -45,9 +45,21 @@
 - P1 完成：Commit/Shelf 双 Tab、`.git/idea-shelf/` 补丁存储、节点上下文菜单、键盘与预览 Diff、Popover 防溢出、原生诊断检查。
 - P2 完成：Compare with Current / Compare Versions 专用视图与 Swap Branches、单文件 Revert Selected Changes、Blame Age/Author Heatmap 与 -w/-M/-C、原生 Merge Editor 与逐文件 Yours/Theirs。
 - Log 回归：恢复历史编辑、Squash/Rebase、Reset、文件 Cherry-Pick/Get/History、复制路径、详情双时间与键盘导航。
-- `test/workbench.test.js`、`test/review.test.js`、`test/p2.test.js`、`test/blame.test.js`、`test/round4.test.js`、`test/round5.test.js`、`test/round6.test.js` 覆盖清单、双语键集一致性（含运行时 `src/i18n.js` 词典取值）、命令注册集合、多仓模型、目录树、提交图、对比模型与面板渲染、Shelf 存储、选区历史解析、Blame 参数与热力分档、冲突合并流程、日志分页（loadMore/hasMore）与删除态搁置；当前共 97 项。
+- `test/workbench.test.js`、`test/review.test.js`、`test/p2.test.js`、`test/blame.test.js`、`test/round4.test.js`、`test/round5.test.js`、`test/round6.test.js`、`test/perf.test.js`、`test/perfExtension.test.js`、`test/v112ui.test.js`、`test/timeout.test.js` 覆盖清单、双语键集一致性（含运行时 `src/i18n.js` 词典取值）、命令注册集合、多仓模型、目录树、提交图、对比模型与面板渲染、Shelf 存储、选区历史解析、Blame 参数与热力分档、冲突合并流程、日志分页（loadMore/hasMore）与删除态搁置、并发限流与刷新范围、Git 超时分级与引用指纹；当前共 139 项。
 
-## 5. v1.1.1 热修记录（2026-12-15）
+## 5. v1.1.2 多仓性能记录（2026-12-15）
+
+- 并发与刷新范围：`refreshAll` 走并发池（`ideaGit.refreshConcurrency`，默认 4）；保存文件只刷新所属仓库并跳过 refs/stash；后台轮询 50 秒且只读状态，切窗口只做轻量刷新。
+- 事件与重绘：仓库按状态签名决定是否广播 `change`，界面刷新按 180ms 合帧，N 个仓库不再触发 N 次全量重绘。
+- Log 数据：`SidebarLogViewProvider` 不可见时只置 dirty，可见时补拉；翻页改为按 `skip` 增量追加，`hasMore` 由剩余缓冲推导。
+- 引用指纹：`refsStamp` 覆盖 HEAD、packed-refs、stash 与 `commonDir/refs` 下的 loose refs（含 worktree 的 commondir），新建/删除/移动分支都会触发重新读取。
+- 作者与 Blame：`getAuthors` 改用 `git shortlog -sne --all` 并按 HEAD 缓存；单行 blame 去掉 `-C` 并按（文件、行、HEAD）缓存；超过 5000 行的大文件跳过自动行内 blame（用编辑器已知的行数判断，不再整文件读盘）。
+- 超时保护：`runGit` 读命令 30 秒、慢读（blame/log/shortlog/diff）2 分钟、写命令 5 分钟、网络传输 30 分钟，超时以 `ETIMEDOUT` 结束并复位刷新状态。
+- 扫描上限：`ideaGit.maxRepos` 默认 64 可配置，`SKIP_DIRS` 补齐 .gradle、vendor、bin、obj、.next、coverage 等重目录。
+- 界面与缺陷：Log 三栏响应式、顶栏按钮不再被挤出视口、`.r-hdr` 补 flex；弹层 placeholder 按场景；分支菜单补分支名；Today/Yesterday 本地化；关闭标注清热力图；DAG 泳道不再覆写主干轨；Windows decorations 盘符大小写归一化；Push 弹窗逐仓容错。
+- 验证：`npm test` 139 项全量通过（含 `core.autocrlf=true/false` 干净检出），`npm run build` 通过；VSIX 打包并解包确认包含 `extension/package.nls.zh-cn.json`（en/zh 各 167 键）。
+
+## 6. v1.1.1 热修记录（2026-12-15）
 
 - 仓库发现：`discoverRepos` 支持从工作区子目录向上登记父仓库，默认向下扫描深度提升到 2；新增幂等 `ensureRepoForFile`，资源管理器中的外部/深层文件可动态注册正确仓库。
 - 路径归一化：优先使用真实路径，Windows 比较忽略盘符与目录大小写，并覆盖空格和中文路径场景。

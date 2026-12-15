@@ -44,6 +44,16 @@ npm run make-sample # 生成 sample/ 样例仓库用于 F5 调试
 - **Annotate / Blame（`Alt+B`）**：默认启用 `-w -M -C`，行内幽灵提示 + 全文件左侧槽注释，Hover 支持跳转 Git Log 与 **Annotate Previous Revision**；`Alt+Shift+H` 查看选中行历史（`git log -L`）。
 - **Shelf & Patch & Conflicts**：Shelf 支持 `Unshelve (Ctrl+Shift+U)`、`Create Patch…`、`Apply Patch…`、`Import Patch to Shelf…`；冲突解决器支持 `Accept Yours` / `Accept Theirs` / 打开合并编辑器。
 
+## v1.1.2 多仓性能与界面修复
+
+- 多仓打开时的进程风暴收敛：仓库刷新走并发池（`ideaGit.refreshConcurrency`，默认 4），保存文件只刷新它所属的那一个仓库，后台轮询降为 50 秒且只读工作区状态，窗口聚焦只做轻量刷新。
+- 状态没变化就不重绘：仓库在状态签名相同的情况下不再广播变更，界面刷新按帧合并，N 个仓库不再触发 N 次全量重绘。
+- Log 面板在不可见时不再后台拉取历史，重新可见时才补数据；"加载更多"改为增量追加，不再从头重拉整段历史并重算提交图。
+- 作者统计改用 `git shortlog` 并按 HEAD 缓存；行内 Blame 的单行查询不再做跨文件复制检测并按（文件、行、HEAD）缓存，超过 5000 行的大文件跳过自动行内提示；所有 Git 调用都有超时保护，网络传输使用独立的长超时。
+- 仓库数量上限改为可配置（`ideaGit.maxRepos`，默认 64），扫描时跳过更多常见的构建产物目录。
+- 界面修复：Log 面板三栏随窗口宽度收缩、顶栏按钮不再被挤出视口、改动文件标题栏不再挤成一团；弹层搜索提示按场景区分，分支菜单补齐分支名，日志里的"今天/昨天"随语言切换。
+- 缺陷修复：关闭 Blame 标注后热力图不再残留；提交图不再把提交画到主干轨；Windows 下资源管理器状态角标恢复正常；Push Commits 窗口某个仓库失败时不再打不开整个窗口。
+
 ## v1.1.1 热修
 
 - 工作区是仓库子目录时自动向上登记父仓库，`ideaGit.scanSubfolders` 默认深度提升至 2，外部深层文件可通过 `ensureRepoForFile` 动态定位仓库。
