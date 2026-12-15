@@ -1,5 +1,7 @@
 'use strict';
 
+const { getMessages } = require('../i18n');
+
 function tabKey(repo, branch, filter = {}) {
   const summary = { ...filter };
   delete summary.maxCount;
@@ -7,15 +9,16 @@ function tabKey(repo, branch, filter = {}) {
   return `${repo.root}::${branch}::${JSON.stringify(summary)}`;
 }
 
-function smartDate(value, now = new Date()) {
+function smartDate(value, now = new Date(), locale = null) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
   const pad = (n) => String(n).padStart(2, '0');
   const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
   const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const day = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  if (day === start) return `Today ${time}`;
-  if (day === start - 86400000) return `Yesterday ${time}`;
+  const messages = getMessages(locale);
+  if (day === start) return `${messages.logDateToday} ${time}`;
+  if (day === start - 86400000) return `${messages.logDateYesterday} ${time}`;
   return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${time}`;
 }
 
@@ -100,7 +103,10 @@ function computeGraph(commits) {
   return commits.map((commit, index) => {
     const key = `${commit.repoRoot || ''}:${commit.sha}`;
     const found = active.map((x, i) => x && x.key === key ? i : -1).filter((i) => i >= 0);
-    const lane = found.length ? found[0] : Math.max(0, active.findIndex((x) => !x));
+    // Every lane is taken: the commit opens a new lane instead of overwriting
+    // an existing one (which used to drop the first branch from the graph).
+    const freeLane = active.findIndex((x) => !x);
+    const lane = found.length ? found[0] : (freeLane < 0 ? active.length : freeLane);
     const before = active.slice();
     if (!active.length) active = [];
     while (active.length <= lane) active.push(null);

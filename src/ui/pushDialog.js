@@ -4,6 +4,47 @@ const vscode = require('vscode');
 const actions = require('../git/actions');
 const { escapeHtml, getNonce, shortSha, formatDate } = require('../util');
 
+/**
+ * Collect the outgoing commits of every repository.
+ *
+ * A single repository that cannot be inspected (a fresh clone without an
+ * upstream, a repository without commits, a broken remote) must not stop the
+ * whole dialog: the failure is reported for that repository only.
+ */
+async function collectPushPayloads(repos) {
+  const results = await Promise.all(
+    repos.map(async (repo) => {
+      const state = repo.state || {};
+      const base = {
+        root: repo.root,
+        name: repo.name,
+        branch: state.branch,
+        upstream: state.upstream || (state.branch ? `origin/${state.branch}` : ''),
+        hasUpstream: Boolean(state.upstream),
+        error: '',
+        commits: [],
+      };
+      try {
+        const outgoing = await repo.getOutgoingCommits(base.branch, state.upstream || undefined);
+        base.commits = (outgoing || []).map((c) => ({
+          sha: c.sha,
+          short: shortSha(c.sha),
+          subject: c.subject,
+          author: c.authorName,
+          date: formatDate(c.authorDate),
+        }));
+      } catch (err) {
+        base.error = (err && err.message) ? err.message : String(err);
+      }
+      return base;
+    })
+  );
+  return {
+    payloads: results,
+    failures: results.filter((r) => r.error).map((r) => ({ root: r.root, name: r.name, error: r.error })),
+  };
+}
+
 async function openPushDialog(ctx, targetRepo = null, targetSha = '') {
   const repos = targetRepo ? [targetRepo] : ctx.repos;
   if (!repos.length) {
@@ -11,25 +52,11 @@ async function openPushDialog(ctx, targetRepo = null, targetSha = '') {
     return;
   }
 
-  const repoPayloads = await Promise.all(
-    repos.map(async (r) => {
-      const outgoing = await r.getOutgoingCommits(r.state.branch, r.state.upstream || undefined);
-      return {
-        root: r.root,
-        name: r.name,
-        branch: r.state.branch,
-        upstream: r.state.upstream || `origin/${r.state.branch}`,
-        hasUpstream: Boolean(r.state.upstream),
-        commits: outgoing.map((c) => ({
-          sha: c.sha,
-          short: shortSha(c.sha),
-          subject: c.subject,
-          author: c.authorName,
-          date: formatDate(c.authorDate),
-        })),
-      };
-    })
-  );
+  const { payloads: repoPayloads, failures } = await collectPushPayloads(repos);
+  if (failures.length) {
+    const summary = failures.map((f) => `${f.name}: ${f.error}`).join('; ');
+    vscode.window.showWarningMessage(`读取待推送提交失败（${failures.length} 个仓库）：${summary}`);
+  }
 
   const panel = vscode.window.createWebviewPanel(
     'ideaGit.pushDialog',
@@ -101,6 +128,7 @@ function renderPushHtml(nonce, repoPayloads, targetSha) {
   .subj { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .meta { color: var(--vscode-descriptionForeground); white-space: nowrap; }
   .empty { padding: 10px 12px; color: var(--vscode-descriptionForeground); font-style: italic; }
+  .error { padding: 10px 12px; color: var(--vscode-errorForeground, #f14c4c); font-style: italic; }
   .opts { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; margin: 14px 0; padding: 10px; background: var(--vscode-editorWidget-background); border-radius: 4px; }
   select { background: var(--vscode-dropdown-background); color: var(--vscode-dropdown-foreground); border: 1px solid var(--vscode-dropdown-border); padding: 3px 6px; }
   .footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
@@ -142,7 +170,7 @@ function renderPushHtml(nonce, repoPayloads, targetSha) {
     cb.type = 'checkbox';
     cb.className = 'repo-cb';
     cb.dataset.root = r.root;
-    cb.checked = r.commits.length > 0 || !r.hasUpstream;
+    cb.checked = !r.error && (r.commits.length > 0 || !r.hasUpstream);
 
     const nameEl = document.createElement('span');
     nameEl.textContent = r.name;
@@ -157,7 +185,12 @@ function renderPushHtml(nonce, repoPayloads, targetSha) {
 
     hdr.append(cb, nameEl, mapEl, metaEl);
     box.appendChild(hdr);
-    if (!r.commits.length) {
+    if (r.error) {
+      const em = document.createElement('div');
+      em.className = 'error';
+      em.textContent = '读取待推送提交失败: ' + r.error;
+      box.appendChild(em);
+    } else if (!r.commits.length) {
       const em = document.createElement('div');
       em.className = 'empty';
       em.textContent = r.hasUpstream ? '没有待推送的提交（Everything up-to-date）' : '新分支（将自动设置上游并推送）';
@@ -200,4 +233,5 @@ function renderPushHtml(nonce, repoPayloads, targetSha) {
 
 module.exports = {
   openPushDialog,
+  collectPushPayloads,
 };
