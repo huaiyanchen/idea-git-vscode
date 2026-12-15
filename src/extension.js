@@ -2,7 +2,7 @@
 
 const vscode = require('vscode');
 const { GitContext } = require('./context');
-const { setOutputChannel } = require('./git/cli');
+const { setOutputChannel, logConsole, mapWithPool } = require('./git/cli');
 const { BlobDocumentProvider, SCHEME } = require('./ui/blobProvider');
 const { IdeaFileDecorationProvider } = require('./ui/decorations');
 const { IdeaStatusBar } = require('./ui/statusBar');
@@ -18,6 +18,7 @@ const { debounce, getConfig } = require('./util');
 
 const POLL_INTERVAL_MS = 50000;
 const UI_FRAME_DEBOUNCE_MS = 180;
+const UI_FRAME_MAX_WAIT_MS = 1000;
 const MAX_INLINE_BLAME_LINES = 5000;
 
 /** Inline blame on very large files is too expensive to run per caret. */
@@ -87,8 +88,10 @@ async function activate(extCtx) {
 
   let pendingHeadChanged = false;
   let uiRefreshTimer = null;
+  let uiRefreshFirstAt = 0;
   const flushUiRefresh = () => {
     uiRefreshTimer = null;
+    uiRefreshFirstAt = 0;
     decorations.rebuild();
     statusBar.update();
     commitPanel.refresh();
@@ -100,8 +103,14 @@ async function activate(extCtx) {
   /** Coalesce the bursts of repository changes into a single UI update. */
   function scheduleUiRefresh(headChanged = false) {
     pendingHeadChanged = pendingHeadChanged || headChanged;
+    const now = Date.now();
+    if (!uiRefreshTimer) uiRefreshFirstAt = now;
     if (uiRefreshTimer) clearTimeout(uiRefreshTimer);
-    uiRefreshTimer = setTimeout(flushUiRefresh, UI_FRAME_DEBOUNCE_MS);
+    // A pure trailing debounce can be starved by a continuous stream of
+    // repository changes, so the wait is capped.
+    const waited = now - uiRefreshFirstAt;
+    const delay = Math.max(0, Math.min(UI_FRAME_DEBOUNCE_MS, UI_FRAME_MAX_WAIT_MS - waited));
+    uiRefreshTimer = setTimeout(flushUiRefresh, delay);
   }
 
   registerAllCommands(extCtx, {
@@ -141,11 +150,17 @@ async function activate(extCtx) {
   const pollRepositories = async () => {
     if (!getConfig('autoRefresh', true)) return;
     const changed = [];
-    for (const repo of ctx.repos) {
-      const refsMoved = refsChanged(repo);
-      await repo.refresh(refsMoved ? {} : { skipRefs: true, skipStashes: true });
-      if (refsMoved) changed.push(repo);
-    }
+    const limit = Math.max(1, Number(getConfig('refreshConcurrency', 4)) || 4);
+    await mapWithPool(ctx.repos, async (repo) => {
+      try {
+        const refsMoved = refsChanged(repo);
+        await repo.refresh(refsMoved ? {} : { skipRefs: true, skipStashes: true });
+        if (refsMoved) changed.push(repo);
+      } catch (err) {
+        // One broken repository must not stop the poll for the other ones.
+        logConsole(`poll failed for ${repo.root}: ${err && err.message ? err.message : err}`);
+      }
+    }, limit);
     if (changed.length) {
       branchesProvider.refresh();
       shelfProvider.refresh();
@@ -161,9 +176,13 @@ async function activate(extCtx) {
     vscode.workspace.onDidSaveTextDocument((doc) => {
       blame.invalidateFile(doc.uri.fsPath);
       if (!getConfig('autoRefresh', true)) return;
-      refreshRepoOfFile(doc.uri.fsPath).then(() => {
-        commitPanel.refresh();
-      });
+      refreshRepoOfFile(doc.uri.fsPath)
+        .then(() => {
+          commitPanel.refresh();
+        })
+        .catch((err) => {
+          logConsole(`refresh after save failed for ${doc.uri.fsPath}: ${err && err.message ? err.message : err}`);
+        });
     }),
     vscode.window.onDidChangeActiveTextEditor(async (ed) => {
       if (ed && ed.document.uri.scheme === 'file') {
@@ -176,7 +195,6 @@ async function activate(extCtx) {
       debounce((ev) => {
         const editor = ev.textEditor;
         if (!editor) return;
-        const repo = ctx.activeRepo;
         if (isFileTooLargeForInlineBlame(editor)) return;
         blame.updateCaretBlame(editor);
       }, 180)
@@ -192,9 +210,10 @@ async function activate(extCtx) {
 
   // Foreground-only poll; refs and stashes are only re-read when they moved.
   const timer = setInterval(() => {
-    if (vscode.window.state?.focused && getConfig('autoRefresh', true)) {
-      pollRepositories();
-    }
+    if (!vscode.window.state?.focused || !getConfig('autoRefresh', true)) return undefined;
+    return pollRepositories().catch((err) => {
+      logConsole(`poll failed: ${err && err.message ? err.message : err}`);
+    });
   }, POLL_INTERVAL_MS);
   if (typeof timer.unref === 'function') timer.unref();
   extCtx.subscriptions.push({ dispose: () => clearInterval(timer) });

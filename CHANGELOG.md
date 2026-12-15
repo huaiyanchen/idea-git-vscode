@@ -22,6 +22,15 @@
 - Fix the file decorations on Windows, where the drive letter casing hid every status badge.
 - Open the Push Commits window even when one repository fails, and report that repository inside the window instead of losing the whole dialog.
 
+### Robustness
+
+- Keep the poll alive when one repository fails: a broken repository no longer stops the poll for the other ones, and the refresh after saving a file reports its failure instead of raising an unhandled rejection.
+- Show the current attribution for edited files: the inline Blame cache follows the working copy, so a file that was changed after the last commit no longer shows the author of the previous commit.
+- Detect every reference of a large repository: the fingerprint of the references no longer stops after the first 500 entries, so a branch that is added to a repository with more than 500 branches is noticed.
+- Bound the author statistics: the author list stops after the configured number of commits instead of walking the whole history.
+- Never hand a revision that looks like an option to Git.
+- Cap the concurrency setting at 32, so a large value cannot start every repository at once, and cap the wait for the coalesced view refresh at one second, so a continuous stream of changes cannot starve it.
+
 ## 1.1.1
 
 - Discover parent repositories when a workspace folder is inside a Git repository, scan nested repositories two levels deep by default, and dynamically register a repository for files outside the known roots.

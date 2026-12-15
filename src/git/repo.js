@@ -20,6 +20,59 @@ const { getConfig, normalizeRel } = require('../util');
 
 const LOG_FORMAT = '%x1e%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%cn%x1f%ce%x1f%cI%x1f%D%x1f%s';
 
+/**
+ * A revision that git cannot mistake for an option.
+ *
+ * Revision arguments are pushed to git as positional arguments, so a value
+ * that starts with a dash could be parsed as an option and change what the
+ * command does.
+ */
+function isSafeRevision(value) {
+  const text = String(value == null ? '' : value).trim();
+  if (!text) return false;
+  if (text.startsWith('-')) return false;
+  // Reference names cannot contain whitespace, so such a value is not a
+  // revision at all.
+  return !/\s/.test(text);
+}
+
+/** A revision range built from two safe revisions. */
+function isSafeRange(value) {
+  const text = String(value == null ? '' : value).trim();
+  const parts = text.split('..');
+  if (parts.length !== 2) return false;
+  return parts.every((part) => isSafeRevision(part));
+}
+
+/** Parse the `git shortlog -sne` output into author entries. */
+function parseShortlog(stdout) {
+  const authors = [];
+  for (const line of String(stdout || '').split('\n')) {
+    if (!line.trim()) continue;
+    const match = line.match(/^\s*(\d+)\s+(.*?)\s*<([^>]*)>\s*$/);
+    if (!match) continue;
+    const [, count, name, email] = match;
+    authors.push({ name, email, count: Number(count) });
+  }
+  return authors;
+}
+
+/** Count the authors of a `git log` walk that prints name and email. */
+function aggregateAuthors(stdout) {
+  const counts = new Map();
+  for (const line of String(stdout || '').split('\n')) {
+    if (!line.trim()) continue;
+    const [name, email] = line.split('\x1f');
+    if (!name) continue;
+    const key = `${name}\x1f${email || ''}`;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return Array.from(counts.entries()).map(([key, count]) => {
+    const [name, email] = key.split('\x1f');
+    return { name, email: email || '', count };
+  });
+}
+
 function resolveGitDir(repoRoot) {
   const dotGit = path.join(repoRoot, '.git');
   try {
@@ -260,24 +313,54 @@ class Repo extends EventEmitter {
     }
   }
 
-  /** Fingerprint of the loose references, bounded so a huge repo stays cheap. */
-  _refsTreeStamp(dir, depth = 0) {
+  /** Modification time of a file, zero when it does not exist. */
+  _mtimeOf(file) {
+    try {
+      return fs.statSync(file).mtimeMs;
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
+   * Aggregate summary of a reference directory.
+   *
+   * Every entry contributes, so a branch added to a repository with more than
+   * 500 references is detected as well. The summary stays numeric to remain
+   * small for huge reference trees.
+   */
+  _refsSummary(dir, depth = 0) {
     let entries;
+    let dirStamp = 0;
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
+      dirStamp = fs.statSync(dir).mtimeMs;
     } catch {
-      return `${dir}:-`;
+      return { count: 0, mtimeSum: 0, dirStamp: 0, missing: true };
     }
-    const parts = [];
-    for (const entry of entries.slice(0, 500)) {
+    let count = 0;
+    let mtimeSum = 0;
+    for (const entry of entries) {
       const target = path.join(dir, entry.name);
       if (entry.isDirectory()) {
-        if (depth < 3) parts.push(this._refsTreeStamp(target, depth + 1));
+        if (depth < 3) {
+          const nested = this._refsSummary(target, depth + 1);
+          count += nested.count;
+          mtimeSum += nested.mtimeSum + nested.dirStamp;
+        }
         continue;
       }
-      parts.push(this._statStamp(target));
+      count += 1;
+      mtimeSum += this._mtimeOf(target);
     }
-    return parts.sort().join(',');
+    return { count, mtimeSum, dirStamp, missing: false };
+  }
+
+  /** Fingerprint of the loose references, bounded so a huge repo stays cheap. */
+  _refsTreeStamp(dir) {
+    const summary = this._refsSummary(dir);
+    if (summary.missing) return `${dir}:-`;
+    return `${dir}:${summary.count}:${summary.mtimeSum.toFixed(3)}:${summary.dirStamp.toFixed(3)}`;
   }
 
   async getStashes() {
@@ -311,14 +394,14 @@ class Repo extends EventEmitter {
 
     if (filter.branch === '__ALL__') {
       args.push('--all');
-    } else if (filter.branch && filter.branch !== '__CURRENT__') {
+    } else if (filter.branch && filter.branch !== '__CURRENT__' && isSafeRevision(filter.branch)) {
       args.push(filter.branch);
     }
 
     if (filter.noMerges) args.push('--no-merges');
     // `range` is an explicit rev range (e.g. `a..b`) pushed as a revision argument,
     // so it must stay a single positional argument for git log.
-    if (filter.range) args.push(filter.range);
+    if (filter.range && isSafeRange(filter.range)) args.push(filter.range);
     if (filter.author) args.push(`--author=${filter.author}`);
     if (filter.since) args.push(`--since=${filter.since}`);
     if (filter.until) args.push(`--until=${filter.until.length === 10 ? `${filter.until} 23:59:59` : filter.until}`);
@@ -414,15 +497,18 @@ class Repo extends EventEmitter {
   async getAuthors(limit = 5000) {
     const head = this.state.headOid || '';
     if (this._authorsCache && this._authorsCache.head === head) return this._authorsCache.authors;
-    const res = await runGit(this.root, ['shortlog', '-sne', '--all'], { allowNonZero: true });
-    if (res.code !== 0) return [];
-    const authors = [];
-    for (const line of res.stdout.split('\n')) {
-      if (!line.trim()) continue;
-      const match = line.match(/^\s*(\d+)\s+(.*?)\s*<([^>]*)>\s*$/);
-      if (!match) continue;
-      const [, count, name, email] = match;
-      authors.push({ name, email, count: Number(count) });
+    // The walk is bounded, so a repository with a huge history cannot stall
+    // the author filter.
+    const maxCount = Math.max(1, Number(limit) || 5000);
+    const res = await runGit(this.root, ['shortlog', '-sne', '--all', `--max-count=${maxCount}`], { allowNonZero: true });
+    let authors = [];
+    if (res.code === 0) {
+      authors = parseShortlog(res.stdout);
+    } else {
+      // Older git versions do not accept --max-count for shortlog, so the
+      // bounded log walk is used as a fallback.
+      const fallback = await runGit(this.root, ['log', '--all', `--max-count=${maxCount}`, '--format=%an%x1f%ae'], { allowNonZero: true });
+      authors = fallback.code === 0 ? aggregateAuthors(fallback.stdout) : [];
     }
     authors.sort((a, b) => b.count - a.count);
     this._authorsCache = { head, authors };
@@ -448,8 +534,12 @@ class Repo extends EventEmitter {
   async getBlame(relPath, rev, lineRange) {
     const cleanRel = normalizeRel(relPath);
     const singleLine = Boolean(lineRange && lineRange.start && lineRange.end && lineRange.start === lineRange.end);
+    // The cache key must follow the working copy, otherwise a file that was
+    // edited after the last commit keeps showing the old author.
+    const cacheKey = singleLine && !rev
+      ? `${cleanRel}:${lineRange.start}:${this.state.headOid || ''}:${this._workspaceFingerprint(cleanRel)}`
+      : '';
     if (singleLine && !rev) {
-      const cacheKey = `${cleanRel}:${lineRange.start}:${this.state.headOid || ''}`;
       const cached = this._blameLineCache.get(cacheKey);
       if (cached) return cached;
     }
@@ -468,10 +558,20 @@ class Repo extends EventEmitter {
     if (res.code !== 0) return [];
     const entries = parseBlamePorcelain(res.stdout);
     if (singleLine && !rev) {
-      const cacheKey = `${cleanRel}:${lineRange.start}:${this.state.headOid || ''}`;
       this._setBoundedCache(this._blameLineCache, cacheKey, entries, 200);
     }
     return entries;
+  }
+
+  /** Fingerprint of the working copy of a file inside the repository. */
+  _workspaceFingerprint(relPath) {
+    const file = path.join(this.root, normalizeRel(relPath));
+    try {
+      const stat = fs.statSync(file);
+      return `${stat.mtimeMs}:${stat.size}`;
+    } catch {
+      return '-';
+    }
   }
 
   async getSelectionHistory(relPath, startLine, endLine) {
