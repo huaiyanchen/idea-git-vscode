@@ -69,6 +69,9 @@ const DICT = {
 
     // Git Log panel
     logSearchPlaceholder: 'Text or hash…',
+    logSearchPrompt: 'Search commit messages or SHA',
+    logAuthorFilterPrompt: 'Filter by author (leave empty to clear)',
+    repoNotFound: 'No Git repository was found for this file.',
     logBranchSearchPlaceholder: 'Filter branches or tags…',
     logRegex: 'Regex',
     logCase: 'Match Case',
@@ -228,6 +231,9 @@ const DICT = {
 
     // Git Log panel
     logSearchPlaceholder: '搜索提交说明或提交号…',
+    logSearchPrompt: '搜索提交说明或提交 SHA',
+    logAuthorFilterPrompt: '按作者过滤（留空清除）',
+    repoNotFound: '未找到该文件所属的 Git 仓库。',
     logBranchSearchPlaceholder: '过滤分支或标签…',
     logRegex: '正则表达式',
     logCase: '区分大小写',

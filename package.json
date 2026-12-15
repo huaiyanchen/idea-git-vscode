@@ -1211,7 +1211,7 @@
         {
           "submenu": "ideaGit.fileMenu",
           "group": "ideaGit@1",
-          "when": "resourceScheme == file && ideaGit.repository"
+          "when": "resourceScheme == file"
         }
       ],
       "ideaGit.fileMenu": [
@@ -1345,14 +1345,14 @@
         {
           "submenu": "ideaGit.fileMenu",
           "group": "ideaGit@1",
-          "when": "resourceScheme == file && ideaGit.repository"
+          "when": "resourceScheme == file"
         }
       ],
       "editor/title/context": [
         {
           "submenu": "ideaGit.fileMenu",
           "group": "ideaGit@1",
-          "when": "resourceScheme == file && ideaGit.repository"
+          "when": "resourceScheme == file"
         }
       ]
     },

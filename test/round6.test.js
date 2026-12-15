@@ -144,6 +144,25 @@ test('the log context menu only offers Undo Commit for the HEAD commit (T-A)', (
   assert.ok(labelsWithHead.some((label) => label.includes('Undo Commit')), 'Undo Commit must be shown for the HEAD commit');
 });
 
+test('the author menu anchors to its button and stays inside the viewport', () => {
+  const { elements, doc } = makeDom();
+  const factory = new Function('document', 'acquireVsCodeApi', 'window', `return (${LOG_CLIENT_JS})();`);
+  const windowMock = { innerWidth: 480, innerHeight: 180, addEventListener() {} };
+  const client = factory(doc, () => ({ postMessage() {} }), windowMock);
+  const popover = elements.get('logPopover');
+  popover.getBoundingClientRect = () => ({ width: 220, height: 120 });
+  const button = elements.get('pillUser');
+  button.getBoundingClientRect = () => ({ left: 350, right: 420, top: 100, bottom: 115 });
+  client.onHostMessage({ type: 'authors', authors: [{ name: 'Alice', count: 3 }] });
+  assert.equal(popover.style.left, '256px', 'the menu is clamped at the right edge');
+  assert.equal(popover.style.top, '4px', 'the menu flips above the author button near the bottom');
+  button.getBoundingClientRect = () => ({ left: 60, right: 120, top: 10, bottom: 20 });
+  popover.getBoundingClientRect = () => ({ width: 100, height: 50 });
+  client.onHostMessage({ type: 'authors', authors: [{ name: 'Alice', count: 3 }] });
+  assert.equal(popover.style.left, '60px');
+  assert.equal(popover.style.top, '24px', 'the menu opens just below the button');
+});
+
 test('blame heat maps are isolated per editor (T-B)', () => {
   const controller = new IdeaBlameController({});
   const editorA = { document: { uri: vscodeMock.Uri.file('/a.txt'), lineCount: 3 }, setDecorations() {} };

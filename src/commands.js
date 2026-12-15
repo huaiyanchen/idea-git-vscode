@@ -8,7 +8,7 @@ const { makeBlobUri } = require('./ui/blobProvider');
 const { openPushDialog } = require('./ui/pushDialog');
 const { openInteractiveRebaseDialog } = require('./ui/rebaseDialog');
 const { openPartialCommitDialog } = require('./ui/hunkDialog');
-const { getConfig, normalizeRel, shortSha, isSameOrChildPath } = require('./util');
+const { getConfig, normalizeRel, shortSha, isSameOrChildPath, repoRelativePath } = require('./util');
 const { DEFAULT_CL_ID } = require('./context');
 const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const { runGit } = require('./git/cli');
@@ -33,11 +33,15 @@ function registerAllCommands(extCtx, services) {
 
   const pickRepo = async (arg) => {
     if (arg?.repo) return arg.repo;
-    if (arg?.repoRoot) return ctx.repos.find((r) => r.root === arg.repoRoot) || ctx.activeRepo;
+    if (arg?.repoRoot) {
+      const repo = ctx.repos.find((r) => r.root === arg.repoRoot);
+      if (!repo) showMissingRepoMessage();
+      return repo || null;
+    }
     if (arg instanceof vscode.Uri) {
       const repo = await ctx.repoForFile(arg.fsPath);
       if (!repo) {
-        vscode.window.showWarningMessage(getLocale() === 'zh' ? '未找到该文件所属的 Git 仓库。' : 'No Git repository was found for this file.');
+        showMissingRepoMessage();
       }
       return repo;
     }
@@ -82,7 +86,17 @@ function registerAllCommands(extCtx, services) {
     if (!uri || uri.scheme !== 'file') return null;
     const repo = await (repoOwningFile(uri.fsPath) || ctx.ensureRepoForFile(uri.fsPath));
     if (!repo) return null;
-    return { repo, relPath: normalizeRel(path.relative(repo.root, uri.fsPath)), absPath: uri.fsPath };
+    return { repo, relPath: repoRelativePath(repo.root, uri.fsPath), absPath: uri.fsPath };
+  };
+
+  const showMissingRepoMessage = () => {
+    vscode.window.showWarningMessage(getMessages().repoNotFound);
+  };
+
+  const requireRepoForFile = async (arg) => {
+    const f = await resolveActiveFile(arg);
+    if (!f) showMissingRepoMessage();
+    return f;
   };
 
   const pickBranch = async (repo, placeHolder) => {
@@ -256,18 +270,18 @@ function registerAllCommands(extCtx, services) {
   /* ──────────────────────── Staging, Rollback, Diff, Blame, History ──────────────────────── */
 
   reg('ideaGit.stage', async (arg) => {
-    const f = await resolveActiveFile(arg);
+    const f = await requireRepoForFile(arg);
     if (f) await actions.stageFiles(f.repo, [f.relPath]);
   });
   reg('ideaGit.commitFile', async (arg) => {
-    const f = await resolveActiveFile(arg);
+    const f = await requireRepoForFile(arg);
     if (!f) return;
     ctx.setActiveRepo(f.repo);
     await vscode.commands.executeCommand('ideaGit.commit.focus');
     await commitPanel.focusFilesForCommit([{ repoRoot: f.repo.root, relPath: f.relPath }]);
   });
   reg('ideaGit.unstage', async (arg) => {
-    const f = await resolveActiveFile(arg);
+    const f = await requireRepoForFile(arg);
     if (f) await actions.unstageFiles(f.repo, [f.relPath]);
   });
   reg('ideaGit.stageAll', async (arg) => {
@@ -281,7 +295,7 @@ function registerAllCommands(extCtx, services) {
     if (staged.length) await actions.unstageFiles(repo, staged);
   });
   reg('ideaGit.discard', async (arg) => {
-    const f = await resolveActiveFile(arg);
+    const f = await requireRepoForFile(arg);
     if (!f) return;
     const ans = await vscode.window.showWarningMessage(`Rollback ${f.relPath}？`, { modal: true }, 'Rollback');
     if (ans === 'Rollback') await actions.discardFiles(f.repo, [f.relPath]);
@@ -293,7 +307,7 @@ function registerAllCommands(extCtx, services) {
     if (ans === 'Rollback All') await actions.discardFiles(repo, repo.state.entries);
   });
   reg('ideaGit.rollbackFile', async (arg) => {
-    const f = await resolveActiveFile(arg);
+    const f = await requireRepoForFile(arg);
     if (!f) return;
     const ans = await vscode.window.showWarningMessage(`确认 Rollback 当前文件 ${f.relPath} 的未提交改动？`, { modal: true }, 'Rollback');
     if (ans === 'Rollback') await actions.discardFiles(f.repo, [f.relPath]);
@@ -305,21 +319,21 @@ function registerAllCommands(extCtx, services) {
 
   reg('ideaGit.diff', (arg) => vscode.commands.executeCommand('ideaGit.diffHead', arg));
   reg('ideaGit.diffHead', async (arg) => {
-    const f = await resolveActiveFile(arg);
+    const f = await requireRepoForFile(arg);
     if (!f) return;
     const left = makeBlobUri(f.repo.root, 'HEAD', f.relPath);
     const right = vscode.Uri.file(f.absPath);
     await vscode.commands.executeCommand('vscode.diff', left, right, `${path.basename(f.relPath)} (HEAD ↔ Working Tree)`);
   });
   reg('ideaGit.diffIndex', async (arg) => {
-    const f = await resolveActiveFile(arg);
+    const f = await requireRepoForFile(arg);
     if (!f) return;
     const left = makeBlobUri(f.repo.root, ':0', f.relPath);
     const right = vscode.Uri.file(f.absPath);
     await vscode.commands.executeCommand('vscode.diff', left, right, `${path.basename(f.relPath)} (Index ↔ Working Tree)`);
   });
   reg('ideaGit.diffWithRevision', async (arg) => {
-    const f = await resolveActiveFile(arg);
+    const f = await requireRepoForFile(arg);
     if (!f) return;
     const commits = await f.repo.getLog({ filePath: f.relPath, maxCount: 30, graph: false });
     const pick = await vscode.window.showQuickPick(
@@ -332,14 +346,14 @@ function registerAllCommands(extCtx, services) {
     await vscode.commands.executeCommand('vscode.diff', left, right, `${path.basename(f.relPath)} (${shortSha(pick.sha)} ↔ Working Tree)`);
   });
   reg('ideaGit.compareWithBranchOrTag', async (arg) => {
-    const f = await resolveActiveFile(arg);
+    const f = await requireRepoForFile(arg);
     if (!f) return;
     const branch = await pickBranch(f.repo, `Compare ${f.relPath} with branch or tag`);
     if (!branch) return;
     await vscode.commands.executeCommand('vscode.diff', makeBlobUri(f.repo.root, branch.name, f.relPath), vscode.Uri.file(f.absPath), `${path.basename(f.relPath)} (${branch.name} ↔ Working Tree)`);
   });
   reg('ideaGit.showCurrentRevision', async (arg) => {
-    const f = await resolveActiveFile(arg);
+    const f = await requireRepoForFile(arg);
     if (!f) return;
     await vscode.window.showTextDocument(makeBlobUri(f.repo.root, 'HEAD', f.relPath), { preview: true });
   });
@@ -361,7 +375,7 @@ function registerAllCommands(extCtx, services) {
   });
 
   reg('ideaGit.fileHistory', async (arg) => {
-    const f = await resolveActiveFile(arg);
+    const f = await requireRepoForFile(arg);
     if (!f) return;
     await logManager.openTab(f.repo, '__ALL__', { paths: f.relPath });
   });
@@ -373,7 +387,7 @@ function registerAllCommands(extCtx, services) {
       vscode.window.showInformationMessage(getLocale() === 'zh' ? '请先选择要查看历史的代码。' : 'Select some code to view its history.');
       return;
     }
-    const f = await resolveActiveFile(arg);
+    const f = await requireRepoForFile(arg);
     if (!f) {
       vscode.window.showWarningMessage(getLocale() === 'zh' ? '请在 Git 仓库内的文件中使用“显示选区历史”。' : 'Show History for Selection requires a file inside a Git repository.');
       return;
@@ -449,7 +463,7 @@ function registerAllCommands(extCtx, services) {
   reg('ideaGit.generateCommitMessage', () => commitPanel.triggerAiGenerateFromCommand());
 
   reg('ideaGit.commitPartial', async (arg) => {
-    const f = await resolveActiveFile(arg);
+    const f = await requireRepoForFile(arg);
     if (!f) return;
     await openPartialCommitDialog(f.repo, f.relPath);
   });
@@ -474,7 +488,7 @@ function registerAllCommands(extCtx, services) {
     }
   });
   reg('ideaGit.changelistMoveTo', async (arg) => {
-    const f = await resolveActiveFile(arg);
+    const f = await requireRepoForFile(arg);
     if (!f) return;
     const cl = ctx.getChangelists();
     const items = [
@@ -518,8 +532,14 @@ function registerAllCommands(extCtx, services) {
 
   /* ──────────────────────── Sync: Push / Pull / Fetch / Update Project ──────────────────────── */
 
-  reg('ideaGit.pushDialog', async (arg) => openPushDialog(ctx, (await pickRepo(arg)) || null, arg?.sha || ''));
-  reg('ideaGit.push', async (arg) => openPushDialog(ctx, (await pickRepo(arg)) || null));
+  reg('ideaGit.pushDialog', async (arg) => {
+    const repo = await pickRepo(arg);
+    if (repo) await openPushDialog(ctx, repo, arg?.sha || '');
+  });
+  reg('ideaGit.push', async (arg) => {
+    const repo = await pickRepo(arg);
+    if (repo) await openPushDialog(ctx, repo);
+  });
   reg('ideaGit.pushCurrent', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
@@ -894,11 +914,11 @@ function registerAllCommands(extCtx, services) {
     applyLogFilter({ branch: `${repo.root}::${name}` });
   });
   reg('ideaGit.logSearch', async () => {
-    const text = await vscode.window.showInputBox({ prompt: '搜索提交说明或提交 SHA', value: sidebarLog?.filter?.text || panelLog?.filter?.text || '' });
+    const text = await vscode.window.showInputBox({ prompt: getMessages().logSearchPrompt, value: sidebarLog?.filter?.text || panelLog?.filter?.text || '' });
     if (text !== undefined) applyLogFilter({ text });
   });
   reg('ideaGit.logFilter', async () => {
-    const author = await vscode.window.showInputBox({ prompt: '按作者过滤（留空清除）', value: sidebarLog?.filter?.author || panelLog?.filter?.author || '' });
+    const author = await vscode.window.showInputBox({ prompt: getMessages().logAuthorFilterPrompt, value: sidebarLog?.filter?.author || panelLog?.filter?.author || '' });
     if (author !== undefined) applyLogFilter({ author });
   });
   reg('ideaGit.logClearFilter', () => {
@@ -1268,11 +1288,11 @@ function registerAllCommands(extCtx, services) {
     }
   });
   reg('ideaGit.conflictAcceptYours', async (arg) => {
-    const f = await resolveActiveFile(arg);
+    const f = await requireRepoForFile(arg);
     if (f) await actions.conflictAccept(f.repo, f.relPath, 'ours');
   });
   reg('ideaGit.conflictAcceptTheirs', async (arg) => {
-    const f = await resolveActiveFile(arg);
+    const f = await requireRepoForFile(arg);
     if (f) await actions.conflictAccept(f.repo, f.relPath, 'theirs');
   });
 }

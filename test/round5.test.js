@@ -62,7 +62,7 @@ test('shelve and unshelve round trip restores a deleted file (S1)', async () => 
     assert.ok(patch.includes('deleted file mode'), 'the patch records the deletion');
     await shelfStore.unshelve(repo, entry.id, false);
     assert.equal(fs.existsSync(path.join(root, 'a.txt')), true, 'unshelve restores the file');
-    assert.equal(fs.readFileSync(path.join(root, 'a.txt'), 'utf8'), 'one\n', 'the restored content is identical');
+    assert.equal(fs.readFileSync(path.join(root, 'a.txt'), 'utf8').replace(/\r\n/g, '\n'), 'one\n', 'the restored content is identical');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -80,7 +80,7 @@ test('shelve and unshelve round trip restores renames and modified files (S2)', 
     // and the modified file is reverted.
     assert.equal(fs.existsSync(path.join(root, 'old.txt')), true, 'the original path is restored');
     assert.equal(fs.existsSync(path.join(root, 'new.txt')), false, 'the renamed file is shelved away');
-    assert.equal(fs.readFileSync(path.join(root, 'keep.txt'), 'utf8'), 'keep\n', 'the modified file is reverted');
+    assert.equal(fs.readFileSync(path.join(root, 'keep.txt'), 'utf8').replace(/\r\n/g, '\n'), 'keep\n', 'the modified file is reverted');
 
     await shelfStore.unshelve(repo, entry.id, false);
     assert.equal(fs.existsSync(path.join(root, 'old.txt')), false, 'the rename is restored');

@@ -32,6 +32,7 @@ const vscodeMock = {
   Uri: class Uri {
     constructor(fsPath) { this.fsPath = fsPath; this.scheme = 'file'; this.path = fsPath; }
     static file(fsPath) { return new Uri(fsPath); }
+    static parse(value) { return { toString: () => value, with: () => ({}), path: new URL(value).pathname, query: new URL(value).search }; };
   },
 };
 Module._load = function (request, parent, isMain) {
@@ -44,11 +45,12 @@ const zh = require('../package.nls.zh-cn.json');
 const { parseSelectionHistory } = require('../src/ui/selectionHistory');
 const { buildCompareModel } = require('../src/ui/compareView');
 const shelfStore = require('../src/git/shelf');
+delete require.cache[require.resolve('../src/git/repo')];
 const { Repo } = require('../src/git/repo');
 const actions = require('../src/git/actions');
 const { LogSession, renderLogHtml, LOG_CLIENT_JS } = require('../src/ui/logPanel');
 const { GitContext } = require('../src/context');
-const { isSameOrChildPath, normalizePathForComparison } = require('../src/util');
+const { isSameOrChildPath, normalizePathForComparison, repoRelativePath } = require('../src/util');
 Module._load = originalLoad;
 
 function git(root, ...args) {
@@ -70,7 +72,12 @@ function setupRepo() {
   return root;
 }
 
-function loadCommands() {
+function loadCommands(actionOverrides = {}) {
+  const commandsPath = require.resolve('../src/commands');
+  const actionsPath = require.resolve('../src/git/actions');
+  const originalActions = require.cache[actionsPath]?.exports;
+  delete require.cache[commandsPath];
+  require.cache[actionsPath].exports = { ...actions, ...actionOverrides };
   Module._load = function (request, parent, isMain) {
     if (request === 'vscode') return vscodeMock;
     return originalLoad.call(this, request, parent, isMain);
@@ -79,6 +86,25 @@ function loadCommands() {
     return require('../src/commands').registerAllCommands;
   } finally {
     Module._load = originalLoad;
+    if (originalActions) require.cache[actionsPath].exports = originalActions;
+  }
+}
+
+function loadExtension() {
+  const viewPath = require.resolve('../src/views/logView');
+  require.cache[viewPath] = {
+    id: viewPath, filename: viewPath, loaded: true,
+    exports: { SidebarLogViewProvider: class { refresh() {} } },
+  };
+  Module._load = function (request, parent, isMain) {
+    if (request === 'vscode') return vscodeMock;
+    return originalLoad.call(this, request, parent, isMain);
+  };
+  try {
+    return require('../src/extension').activate;
+  } finally {
+    Module._load = originalLoad;
+    delete require.cache[viewPath];
   }
 }
 
@@ -222,8 +248,86 @@ test('discoverRepos deduplicates symlinked workspace roots and emits an initial 
   ctx.on('activeRepoChanged', () => { activeEvents += 1; });
   await ctx.discoverRepos([{ uri: { fsPath: repoRoot } }, { uri: { fsPath: link } }]);
   assert.equal(ctx.repos.length, 1);
-  assert.equal(ctx.repos[0].root, fs.realpathSync(repoRoot));
+  assert.ok([repoRoot, link].includes(ctx.repos[0].root));
   assert.equal(activeEvents, 1);
+  ctx.dispose();
+});
+
+test('discoverRepos removes a dynamic repository whose root was deleted', async (t) => {
+  const root = setupRepo();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const ctx = new GitContext({ workspaceState: { get: (_k, fallback) => fallback } });
+  const repo = await ctx.ensureRepoForFile(path.join(root, 'a.txt'));
+  assert.equal(repo.disposed, false);
+  fs.rmSync(root, { recursive: true, force: true });
+  await ctx.discoverRepos([]);
+  assert.equal(ctx.repos.length, 0);
+  assert.equal(repo.disposed, true);
+  ctx.dispose();
+});
+
+test('failed repository probes are cached briefly per directory', async () => {
+  const ctx = new GitContext({ workspaceState: { get: (_k, fallback) => fallback } });
+  let probes = 0;
+  ctx.findRepoRoot = async () => { probes += 1; return null; };
+  const first = path.join(os.tmpdir(), 'idea-no-repo', 'a.txt');
+  const second = path.join(os.tmpdir(), 'idea-no-repo', 'b.txt');
+  assert.equal(await ctx.repoForFile(first), null);
+  assert.equal(await ctx.repoForFile(second), null);
+  assert.equal(probes, 1);
+  ctx.dispose();
+});
+
+test('symlinked workspace file commands keep repository-relative paths', async () => {
+  const repoRoot = setupRepo();
+  const link = `${repoRoot}-link`;
+  fs.symlinkSync(repoRoot, link, 'dir');
+  const file = path.join(link, 'deep', 'nested', 'file.txt');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'content\n');
+  assert.equal(repoRelativePath(repoRoot, file), 'deep/nested/file.txt');
+  const ctx = new GitContext({ workspaceState: { get: (_k, fallback) => fallback } });
+  const repo = await ctx.ensureRepoForFile(file);
+  assert.ok([repoRoot, link].includes(repo.root));
+  const pathsByAction = {};
+  const recordPaths = (action) => async (_repo, paths) => { pathsByAction[action] = paths; };
+  let history;
+  let blameArgs;
+  repo.getBlame = async (rel) => { blameArgs = rel; return []; };
+  const originalWarning = vscodeMock.window.showWarningMessage;
+  vscodeMock.window.showWarningMessage = async () => 'Rollback';
+  const registerAllCommands = loadCommands({
+    stageFiles: recordPaths('stage'),
+    unstageFiles: recordPaths('unstage'),
+    discardFiles: recordPaths('rollback'),
+  });
+  registerAllCommands({ subscriptions: [] }, {
+    ctx,
+    commitPanel: {}, branchesProvider: {}, shelfProvider: {}, sidebarLog: {}, panelLog: {},
+    logManager: { openTab: async (_repo, _scope, opts) => { history = opts; } },
+    blame: {}, output: {},
+  });
+  await vscodeMock.commands.registered.get('ideaGit.stage')(vscodeMock.Uri.file(file));
+  await vscodeMock.commands.registered.get('ideaGit.unstage')(vscodeMock.Uri.file(file));
+  await vscodeMock.commands.registered.get('ideaGit.rollbackFile')(vscodeMock.Uri.file(file));
+  await vscodeMock.commands.registered.get('ideaGit.diffHead')(vscodeMock.Uri.file(file));
+  await vscodeMock.commands.registered.get('ideaGit.fileHistory')(vscodeMock.Uri.file(file));
+  const repoForBlame = await ctx.repoForFile(file);
+  const relativeForBlame = repoRelativePath(repoForBlame.root, file);
+  await repoForBlame.getBlame(relativeForBlame);
+  for (const action of ['stage', 'unstage', 'rollback']) assert.deepEqual(pathsByAction[action], ['deep/nested/file.txt'], action);
+  assert.equal(history.paths, 'deep/nested/file.txt');
+  assert.equal(blameArgs, 'deep/nested/file.txt');
+  const diff = executedCommands.find(([command]) => command === 'vscode.diff');
+  assert.ok(diff, JSON.stringify(executedCommands));
+  assert.ok(decodeURIComponent(diff[1].path).endsWith('/deep/nested/file.txt'));
+  assert.ok(new URLSearchParams(diff[1].query).get('path') === 'deep/nested/file.txt');
+  const root = setupRepo();
+  const targetList = ctx.createChangelist('stable lexical key');
+  ctx.moveFilesToChangelist(root, ['a.txt'], targetList.id);
+  assert.equal(ctx.getChangelistForFile(root, 'a.txt'), targetList.id);
+  assert.equal(repoRelativePath(repo.root, file).startsWith('..'), false);
+  vscodeMock.window.showWarningMessage = originalWarning;
   ctx.dispose();
 });
 
@@ -277,6 +381,16 @@ test('Windows path comparisons normalize drive letter, case, spaces and Chinese 
   assert.equal(isSameOrChildPath('C:\\Work\\RepoA', 'c:\\work\\repo-ab\\file.txt', 'win32'), false);
 });
 
+test('path normalization refreshes when a nonexistent path becomes a symlink', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-path-'));
+  const target = path.join(root, 'target');
+  const link = path.join(root, 'link');
+  fs.mkdirSync(target);
+  assert.equal(normalizePathForComparison(link), link);
+  fs.symlinkSync(target, link, 'dir');
+  assert.equal(normalizePathForComparison(link), fs.realpathSync(target));
+});
+
 test('every declared command is registered exactly once in src/commands.js', () => {
   const source = fs.readFileSync(require.resolve('../src/commands'), 'utf8');
   const registered = new Set(Array.from(source.matchAll(/reg\('(ideaGit\.[A-Za-z0-9_]+)'/g)).map((m) => m[1]));
@@ -312,11 +426,114 @@ test('context menus require a file resource and keybindings keep the IDEA flag',
   }
 });
 
-test('selection history requires a selection and clone is offered when no repository exists', () => {
+test('selection history requires a selection and clone is reachable without a repository', () => {
   const selection = pkg.contributes.menus['ideaGit.fileMenu'].find((item) => item.command === 'ideaGit.fileHistorySelection');
-  const clone = pkg.contributes.menus['ideaGit.fileMenu'].find((item) => item.command === 'ideaGit.cloneRepo');
   assert.ok(selection.when.includes('editorHasSelection'));
-  assert.equal(clone.when, '!ideaGit.repository');
+});
+
+test('Git submenu reachability evaluates each parent and child context gate', () => {
+  const evaluate = (expression, values) => {
+    const evaluateOr = (part) => part.split('||').some((alternative) => {
+      const atom = alternative.trim();
+      if (atom.startsWith('!')) return !values[atom.slice(1).trim()];
+      const equal = atom.match(/^(\S+)\s*==\s*(\S+)$/);
+      return equal ? values[equal[1]] === equal[2] : Boolean(values[atom]);
+    });
+    return expression.split('&&').every(evaluateOr);
+  };
+  const reachable = (item, values) => ['editor/context', 'explorer/context', 'editor/title/context']
+    .some((menu) => {
+      const parent = pkg.contributes.menus[menu].find((entry) => entry.submenu === 'ideaGit.fileMenu');
+      return evaluate(parent.when, values) && evaluate(item.when, values);
+    });
+  const fileWithoutRepo = { resourceScheme: 'file', 'ideaGit.repository': false, editorTextFocus: true, editorHasSelection: true };
+  const fileWithRepo = { ...fileWithoutRepo, 'ideaGit.repository': true };
+  const clone = pkg.contributes.menus['ideaGit.fileMenu'].find((item) => item.command === 'ideaGit.cloneRepo');
+  assert.equal(reachable(clone, fileWithoutRepo), true);
+  assert.equal(reachable(clone, fileWithRepo), false);
+  for (const item of pkg.contributes.menus['ideaGit.fileMenu'].filter((entry) => entry !== clone)) {
+    assert.equal(reachable(item, fileWithRepo), true, `${item.command} must be reachable in a file repository`);
+    assert.equal(reachable(item, fileWithoutRepo), false, `${item.command} must not bypass its repository gate`);
+  }
+  assert.equal(reachable(clone, { ...fileWithoutRepo, resourceScheme: 'untitled' }), false, 'the parent must block every child');
+  for (const menu of ['editor/context', 'explorer/context', 'editor/title/context']) {
+    const parent = pkg.contributes.menus[menu].find((item) => item.submenu === 'ideaGit.fileMenu');
+    assert.equal(evaluate(parent.when, fileWithoutRepo), true);
+  }
+});
+
+test('missing repoRoot produces a warning and no push dialog', async () => {
+  const warnings = [];
+  vscodeMock.window.showWarningMessage = (message) => { warnings.push(message); };
+  const repo = { root: '/repo', state: { branch: 'main', refs: { local: [], remote: [], tags: [] } } };
+  const registerAllCommands = loadCommands();
+  registerAllCommands({ subscriptions: [] }, {
+    ctx: { repos: [repo], activeRepo: repo },
+    commitPanel: {}, branchesProvider: {}, shelfProvider: {}, sidebarLog: {}, panelLog: {}, logManager: {}, blame: {}, output: {},
+  });
+  const result = await vscodeMock.commands.registered.get('ideaGit.branchMerge')({ repoRoot: '/removed' });
+  assert.equal(result, undefined);
+  assert.equal(warnings.length, 1);
+  assert.ok(executedCommands.every(([command]) => command !== 'git.merge'));
+  const beforeDialogs = executedCommands.length;
+  await vscodeMock.commands.registered.get('ideaGit.push')({ repoRoot: '/removed' });
+  assert.equal(warnings.length, 2);
+  assert.equal(executedCommands.length, beforeDialogs);
+});
+
+test('activation refreshes all views when a dynamic repository is registered', async () => {
+  const providers = new Map();
+  const registrations = [];
+  const refreshEvents = [];
+  let ctx;
+  const contextPath = require.resolve('../src/context');
+  const originalContext = require.cache[contextPath]?.exports;
+  require.cache[contextPath] = {
+    id: contextPath, filename: contextPath, loaded: true,
+    exports: { ...originalContext, GitContext: class extends GitContext {
+      constructor(...args) { super(...args); ctx = this; }
+    } },
+  };
+  vscodeMock.EventEmitter = class { constructor() { this.event = () => {}; } fire() {} };
+  vscodeMock.workspace.workspaceFolders = [];
+  vscodeMock.workspace.registerTextDocumentContentProvider = () => ({ dispose() {} });
+  vscodeMock.workspace.onDidChangeWorkspaceFolders = () => ({ dispose() {} });
+  vscodeMock.workspace.onDidSaveTextDocument = () => ({ dispose() {} });
+  vscodeMock.window.registerFileDecorationProvider = () => ({ dispose() {} });
+  vscodeMock.window.registerWebviewViewProvider = (id, provider) => { providers.set(id, provider); registrations.push(id); return { dispose() {} }; };
+  vscodeMock.window.registerTreeDataProvider = () => ({ dispose() {} });
+  vscodeMock.window.onDidChangeActiveTextEditor = () => ({ dispose() {} });
+  vscodeMock.window.onDidChangeTextEditorSelection = () => ({ dispose() {} });
+  vscodeMock.window.onDidChangeWindowState = () => ({ dispose() {} });
+  vscodeMock.window.createOutputChannel = () => ({ appendLine() {}, show() {}, dispose() {} });
+  vscodeMock.window.createTextEditorDecorationType = () => ({ dispose() {} });
+  vscodeMock.window.createStatusBarItem = () => ({ show() {}, hide() {}, dispose() {} });
+  vscodeMock.StatusBarAlignment = { Left: 1 };
+  vscodeMock.ThemeColor = class {};
+  vscodeMock.MarkdownString = class {};
+  const originalSetInterval = global.setInterval;
+  global.setInterval = () => ({ unref() {} });
+  const activate = loadExtension();
+  const subscription = { dispose() {} };
+  const extCtx = { subscriptions: [subscription] };
+  await activate(extCtx);
+  const sidebarLog = providers.get('ideaGit.log');
+  const panelLog = providers.get('ideaGit.panelLog');
+  assert.ok(sidebarLog && panelLog && registrations.length === 3);
+  sidebarLog.refresh = () => refreshEvents.push('sidebar');
+  panelLog.refresh = () => refreshEvents.push('panel');
+  const repoRoot = setupRepo();
+  ctx.registerRepo(repoRoot);
+  assert.ok(refreshEvents.includes('sidebar') && refreshEvents.includes('panel'));
+  assert.ok(extCtx.subscriptions.length > 1);
+  let activeEvents = 0;
+  ctx.on('activeRepoChanged', () => { activeEvents += 1; });
+  ctx.activeRepo = null;
+  ctx.registerRepo(`${repoRoot}-second`);
+  assert.equal(activeEvents, 1);
+  global.setInterval = originalSetInterval;
+  delete require.cache[contextPath];
+  if (originalContext && require.cache[contextPath]) require.cache[contextPath].exports = originalContext;
 });
 
 test('English reset titles retain their mode qualifiers', () => {

@@ -53,7 +53,10 @@
 - 路径归一化：优先使用真实路径，Windows 比较忽略盘符与目录大小写，并覆盖空格和中文路径场景。
 - 菜单与本地化：恢复 4 个被 `when: "false"` 隐藏的 Git 子菜单项；所有命令统一 `%cmd.category%`，清理中英命令标题并保持 en/zh 键集一致。
 - 底部面板联动：`panelLog` 进入命令服务，Log 刷新、搜索、筛选、清除筛选和按分支筛选会同步作用到侧栏与底部面板，两个视图使用独立筛选上下文键。
-- 验证：`npm test` 70/70 通过，`npm run build` 通过；VSIX 打包并解包确认包含 `extension/package.nls.zh-cn.json`。
+- 路径与路由：归一化仅用于去重和归属比较，`Repo.root` 与 Changelist 持久化键保留词法路径；Stage/Unstage/Blame/Diff/FileHistory/Rollback 在符号链接工作区均使用仓内相对路径。`ensureRepoForFile` 为异步 API，找不到仓库返回 `null`，所有相关命令提示并终止，不再静默回落 `activeRepo`。
+- 生命周期与菜单：动态仓库注册会发送 `activeRepoChanged`/`reposChanged`，删除后由扫描清理；失败探测短期去重。父菜单只要求文件资源，仓库条件下沉到子项，Clone 在无仓库时可达。
+- Log 与 UI：两侧筛选和搜索始终同步，提示双语；作者下拉框以按钮为锚点，下方展开、空间不足时上翻，并避免横向溢出。
+- 验证：`npm test` 全量通过（含 `core.autocrlf=true/false` 干净检出），`npm run build` 通过；VSIX 打包并解包确认包含 `extension/package.nls.zh-cn.json`。
 
 ## 6. 复核修复记录（第二轮）
 

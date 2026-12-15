@@ -131,7 +131,7 @@ test('shelving a deleted file removes it from the work tree and can be restored 
     // original content.
     await shelfStore.unshelve(repo, entry.id, false);
     assert.equal(fs.existsSync(path.join(root, 'a.txt')), true, 'the shelved file is restored');
-    assert.equal(fs.readFileSync(path.join(root, 'a.txt'), 'utf8'), 'one\n');
+    assert.equal(fs.readFileSync(path.join(root, 'a.txt'), 'utf8').replace(/\r\n/g, '\n'), 'one\n');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

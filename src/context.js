@@ -23,6 +23,7 @@ class GitContext extends EventEmitter {
     this._dynamicRoots = new Set();
     this._workspaceFolders = [];
     this._ensurePromises = new Map();
+    this._missingDirectoryProbes = new Map();
     this._changelists = this._loadState('ideaGit.changelists', {
       activeId: DEFAULT_CL_ID,
       lists: [{ id: DEFAULT_CL_ID, name: 'Changes', comment: '' }],
@@ -52,15 +53,17 @@ class GitContext extends EventEmitter {
     const depthLimit = Math.min(3, Math.max(0, Number(getConfig('scanSubfolders', 2))));
     const foundRoots = [];
     const seen = new Set();
+    const discoveredRoots = new Map();
 
     const scan = (dir, depth) => {
       if (foundRoots.length >= MAX_REPOS) return;
       const resolved = this.normalizeRoot(dir);
-      if (seen.has(resolved)) return;
+      if (seen.has(resolved)) return discoveredRoots.get(resolved);
       if (resolveGitDir(resolved)) {
         seen.add(resolved);
-        foundRoots.push(resolved);
-        return;
+        foundRoots.push(dir);
+        discoveredRoots.set(resolved, dir);
+        return dir;
       }
       if (depth >= depthLimit) return;
       let entries;
@@ -82,7 +85,8 @@ class GitContext extends EventEmitter {
         const resolved = this.normalizeRoot(parentRoot);
         if (!seen.has(resolved)) {
           seen.add(resolved);
-          foundRoots.push(resolved);
+          foundRoots.push(parentRoot);
+          discoveredRoots.set(resolved, parentRoot);
         }
       }
       scan(fsPath, 0);
@@ -90,19 +94,24 @@ class GitContext extends EventEmitter {
 
     for (const root of this._dynamicRoots) {
       if (seen.has(root)) continue;
+      const existing = this.repos.find((repo) => this.normalizeRoot(repo.root) === root);
+      if (!existing || !fs.existsSync(existing.root)) {
+        this._dynamicRoots.delete(root);
+        continue;
+      }
       seen.add(root);
-      foundRoots.push(root);
+      foundRoots.push(existing.root);
     }
 
     // Dispose removed repos
-    const nextSet = new Set(foundRoots);
+    const nextSet = new Set(foundRoots.map((root) => this.normalizeRoot(root)));
     for (const old of this.repos) {
       if (!nextSet.has(this.normalizeRoot(old.root))) old.dispose();
     }
 
     const existingMap = new Map(this.repos.map((r) => [this.normalizeRoot(r.root), r]));
     this.repos = foundRoots.map((root) => {
-      if (existingMap.has(root)) return existingMap.get(root);
+      if (existingMap.has(this.normalizeRoot(root))) return existingMap.get(this.normalizeRoot(root));
       const r = new Repo(root);
       r.on('change', (ev) => this.emit('repoChange', ev));
       return r;
@@ -163,7 +172,7 @@ class GitContext extends EventEmitter {
       this._dynamicRoots.add(normalized);
       return existing;
     }
-    const repo = new Repo(normalized);
+    const repo = new Repo(root);
     this._dynamicRoots.add(normalized);
     repo.on('change', (ev) => this.emit('repoChange', ev));
     this.repos.push(repo);
@@ -184,7 +193,10 @@ class GitContext extends EventEmitter {
     if (this._ensurePromises.has(key)) return this._ensurePromises.get(key);
     const promise = (async () => {
       const root = await this.findRepoRoot(fsPath);
-      if (!root) return null;
+      if (!root) {
+        this._missingDirectoryProbes.set(path.dirname(fsPath), Date.now());
+        return null;
+      }
       const repo = this.registerRepo(root);
       await repo.refresh();
       return repo;
@@ -199,6 +211,8 @@ class GitContext extends EventEmitter {
 
   async repoForFile(fsPath) {
     if (!fsPath) return this.activeRepo;
+    const lastProbe = this._missingDirectoryProbes.get(path.dirname(fsPath));
+    if (lastProbe && Date.now() - lastProbe < 5000) return null;
     return this.ensureRepoForFile(fsPath);
   }
 

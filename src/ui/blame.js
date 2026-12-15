@@ -2,7 +2,7 @@
 
 const path = require('path');
 const vscode = require('vscode');
-const { getConfig, shortSha, relativeTime, formatDate, normalizeRel } = require('../util');
+const { getConfig, shortSha, relativeTime, formatDate, repoRelativePath } = require('../util');
 
 function safeIsoDate(ms) {
   if (!Number.isFinite(ms) || ms <= 0) return '';
@@ -96,7 +96,7 @@ class IdeaBlameController {
 
     const repo = await this.ctx.repoForFile(fsPath);
     if (!repo) return;
-    const rel = normalizeRel(path.relative(repo.root, fsPath));
+    const rel = repoRelativePath(repo.root, fsPath);
     const cacheKey = `${fsPath}:${rev}`;
     let entries = this._blameCache.get(cacheKey);
     if (!entries) {
@@ -190,7 +190,7 @@ class IdeaBlameController {
 
     const repo = await this.ctx.repoForFile(fsPath);
     if (!repo) return;
-    const rel = normalizeRel(path.relative(repo.root, fsPath));
+    const rel = repoRelativePath(repo.root, fsPath);
     const entries = await repo.getBlame(rel, undefined, { start: line, end: line });
     if (this._lastCaretKey !== key || editor.document.isClosed) return;
     if (!entries.length) {

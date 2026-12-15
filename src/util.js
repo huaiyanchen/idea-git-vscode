@@ -4,6 +4,7 @@ const path = require('path');
 const crypto = require('crypto');
 const fs = require('fs');
 const normalizedPathCache = new Map();
+const NORMALIZED_PATH_TTL_MS = 2000;
 
 function getVscode() {
   try {
@@ -85,17 +86,27 @@ function relativeTime(iso) {
 function normalizePathForComparison(input, platform = process.platform) {
   if (!input) return '';
   const cacheKey = `${platform}:${String(input)}`;
-  if (normalizedPathCache.has(cacheKey)) return normalizedPathCache.get(cacheKey);
+  const cached = normalizedPathCache.get(cacheKey);
+  if (cached && Date.now() - cached.timestamp < NORMALIZED_PATH_TTL_MS) {
+    try {
+      const stat = fs.lstatSync(String(input));
+      if (cached.exists && cached.mtimeMs === stat.mtimeMs) return cached.value;
+    } catch {
+      if (!cached.exists) return cached.value;
+    }
+  }
   const pathApi = platform === 'win32' ? path.win32 : path;
   let value = pathApi.resolve(String(input));
+  let stat = null;
   try {
+    stat = fs.lstatSync(String(input));
     const realpath = fs.realpathSync.native || fs.realpathSync;
     value = realpath(value);
   } catch {
     // Keep the lexical path for missing files and synthetic Windows paths.
   }
   if (platform === 'win32') value = value.replace(/\//g, '\\').toLowerCase();
-  normalizedPathCache.set(cacheKey, value);
+  normalizedPathCache.set(cacheKey, { value, exists: Boolean(stat), mtimeMs: stat?.mtimeMs, timestamp: Date.now() });
   if (normalizedPathCache.size > 1024) normalizedPathCache.delete(normalizedPathCache.keys().next().value);
   return value;
 }
@@ -106,6 +117,12 @@ function isSameOrChildPath(parentDir, targetPath, platform = process.platform) {
   const target = normalizePathForComparison(targetPath, platform);
   const rel = pathApi.relative(parent, target);
   return rel === '' || (!rel.startsWith('..') && !pathApi.isAbsolute(rel));
+}
+
+function repoRelativePath(repoRoot, targetPath) {
+  const normalizedRoot = normalizePathForComparison(repoRoot);
+  const normalizedTarget = normalizePathForComparison(targetPath);
+  return normalizeRel(path.relative(normalizedRoot, normalizedTarget));
 }
 
 module.exports = {
@@ -120,4 +137,5 @@ module.exports = {
   relativeTime,
   normalizePathForComparison,
   isSameOrChildPath,
+  repoRelativePath,
 };

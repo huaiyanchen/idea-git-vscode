@@ -47,7 +47,7 @@ const LOG_CLIENT_JS = String.raw`
 
   function closePop() { if (popoverEl) { popoverEl.style.display = 'none'; popoverEl.innerHTML = ''; } }
 
-  function openPop(items, x, y) {
+  function openPop(items, x, y, anchorRect = null) {
     if (!popoverEl) return;
     popoverEl.innerHTML = '';
     if (items.length > 8) {
@@ -70,8 +70,13 @@ const LOG_CLIENT_JS = String.raw`
     popoverEl.style.left = '0';
     popoverEl.style.top = '0';
     const r = popoverEl.getBoundingClientRect();
-    popoverEl.style.left = Math.max(4, Math.min(x, window.innerWidth - r.width - 4)) + 'px';
-    popoverEl.style.top = Math.max(4, Math.min(y, window.innerHeight - r.height - 4)) + 'px';
+    const anchor = anchorRect || { left: x, right: x, top: y, bottom: y };
+    popoverEl.style.left = Math.max(4, Math.min(anchor.left, window.innerWidth - r.width - 4)) + 'px';
+    const belowY = anchor.bottom + 4;
+    const aboveY = anchor.top - r.height - 4;
+    const fitsBelow = belowY + r.height <= window.innerHeight - 4;
+    const popoverY = fitsBelow ? belowY : Math.max(4, aboveY);
+    popoverEl.style.top = Math.min(popoverY, window.innerHeight - r.height - 4) + 'px';
   }
 
   function emitFilter() { vscode.postMessage({ type: 'filter', filter: state.filter }); updateFilterPills(); }
@@ -320,7 +325,7 @@ const LOG_CLIENT_JS = String.raw`
         items.push({ label: gTitle(b) + ' ' + b.name + ' (' + b.repoName + ')', onClick: () => { state.filter.branch = b.filterVal; emitFilter(); renderBranches(); } });
       }
     }
-    openPop(items, e.clientX, e.clientY);
+    openPop(items, e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
   });
   function gTitle(b) { return b.kind === 'tag' ? 'Tag' : b.kind === 'remote' ? 'Remote' : 'Branch'; }
   bind('clearBranch', (e) => { e.stopPropagation(); state.filter.branch = '__ALL__'; emitFilter(); renderBranches(); });
@@ -342,7 +347,7 @@ const LOG_CLIENT_JS = String.raw`
       { label: t('logDate30d', 'Last 30 Days'), onClick: () => { state.filter.since = ago(30); state.filter.until = ''; emitFilter(); } },
       { label: t('logDate1y', 'Last 1 Year'), onClick: () => { state.filter.since = ago(365); state.filter.until = ''; emitFilter(); } },
       { label: t('logDateClear', 'Clear Date'), onClick: () => { state.filter.since = ''; state.filter.until = ''; emitFilter(); } },
-    ], e.clientX, e.clientY);
+    ], e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
   });
   bind('btnClear', () => {
     state.filter = { text: '', regex: false, matchCase: false, noMerges: false, branch: '__ALL__', author: '', since: '', until: '', paths: '' };
@@ -351,7 +356,7 @@ const LOG_CLIENT_JS = String.raw`
   });
   bind('btnEye', (e) => openPop([
     { label: (state.showLongEdges ? '✓ ' : '') + t('logShowLongEdges', 'Show Long Edges'), onClick: () => { state.showLongEdges = !state.showLongEdges; doc.body.classList.toggle('hide-long', !state.showLongEdges); } },
-  ], e.clientX, e.clientY));
+  ], e.clientX, e.clientY, e.currentTarget.getBoundingClientRect()));
 
   doc.getElementById('searchInput').oninput = (e) => { state.filter.text = e.target.value; clearTimeout(state.searchTimer); state.searchTimer = setTimeout(emitFilter, 250); };
   doc.getElementById('branchSearch').oninput = renderBranches;
@@ -395,7 +400,7 @@ const LOG_CLIENT_JS = String.raw`
       openPop([
         { label: t('logAllAuthors', 'All Authors'), onClick: () => { state.filter.author = ''; emitFilter(); } },
         ...(msg.authors || []).map(a => ({ label: a.name + ' (' + a.count + ')', onClick: () => { state.filter.author = a.name; emitFilter(); } })),
-      ], 200, 30);
+      ], 0, 0, doc.getElementById('pillUser').getBoundingClientRect());
     } else if (msg.type === 'setPath') {
       state.filter.paths = msg.paths; emitFilter();
     }
