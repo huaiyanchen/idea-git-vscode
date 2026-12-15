@@ -74,6 +74,17 @@ async function activate(extCtx) {
     panelLog.refresh();
   });
 
+  ctx.on('reposChanged', () => {
+    updateContextKeys();
+    decorations.rebuild();
+    statusBar.update();
+    commitPanel.refresh();
+    branchesProvider.refresh();
+    shelfProvider.refresh();
+    sidebarLog.refresh();
+    panelLog.refresh();
+  });
+
   registerAllCommands(extCtx, {
     ctx,
     commitPanel,
@@ -87,19 +98,22 @@ async function activate(extCtx) {
   });
 
   // Discover repos in workspace
-  ctx.discoverRepos(vscode.workspace.workspaceFolders || []);
+  await ctx.discoverRepos(vscode.workspace.workspaceFolders || []);
   updateContextKeys();
   await ctx.refreshAll();
 
   const triggerRefresh = debounce(() => {
     if (getConfig('autoRefresh', true)) {
-      ctx.refreshAll();
+      ctx.refreshAll().then(() => {
+        branchesProvider.refresh();
+        shelfProvider.refresh();
+      });
     }
   }, 400);
 
   extCtx.subscriptions.push(
     vscode.workspace.onDidChangeWorkspaceFolders(async () => {
-      ctx.discoverRepos(vscode.workspace.workspaceFolders || []);
+      await ctx.discoverRepos(vscode.workspace.workspaceFolders || []);
       updateContextKeys();
       await ctx.refreshAll();
     }),
@@ -107,9 +121,9 @@ async function activate(extCtx) {
       blame.invalidateFile(doc.uri.fsPath);
       triggerRefresh();
     }),
-    vscode.window.onDidChangeActiveTextEditor((ed) => {
+    vscode.window.onDidChangeActiveTextEditor(async (ed) => {
       if (ed && ed.document.uri.scheme === 'file') {
-        const repo = ctx.ensureRepoForFile(ed.document.uri.fsPath);
+        const repo = await ctx.ensureRepoForFile(ed.document.uri.fsPath);
         if (repo) ctx.setActiveRepo(repo);
         blame.updateCaretBlame(ed);
       }
@@ -125,7 +139,10 @@ async function activate(extCtx) {
   // Foreground-only 20s poll
   const timer = setInterval(() => {
     if (vscode.window.state?.focused && getConfig('autoRefresh', true)) {
-      ctx.refreshAll();
+      ctx.refreshAll().then(() => {
+        branchesProvider.refresh();
+        shelfProvider.refresh();
+      });
     }
   }, 20000);
   if (typeof timer.unref === 'function') timer.unref();

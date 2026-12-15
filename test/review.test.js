@@ -29,7 +29,10 @@ const vscodeMock = {
       return undefined;
     },
   },
-  Uri: { file: (fsPath) => ({ fsPath, scheme: 'file', path: fsPath }) },
+  Uri: class Uri {
+    constructor(fsPath) { this.fsPath = fsPath; this.scheme = 'file'; this.path = fsPath; }
+    static file(fsPath) { return new Uri(fsPath); }
+  },
 };
 Module._load = function (request, parent, isMain) {
   if (request === 'vscode') return vscodeMock;
@@ -45,8 +48,8 @@ const { Repo } = require('../src/git/repo');
 const actions = require('../src/git/actions');
 const { LogSession, renderLogHtml, LOG_CLIENT_JS } = require('../src/ui/logPanel');
 const { GitContext } = require('../src/context');
-const { isSameOrChildPath } = require('../src/util');
-const { registerAllCommands } = require('../src/commands');
+const { isSameOrChildPath, normalizePathForComparison } = require('../src/util');
+Module._load = originalLoad;
 
 function git(root, ...args) {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
@@ -65,6 +68,18 @@ function setupRepo() {
   git(root, 'commit', '-m', 'base');
   BASE_BRANCH = git(root, 'symbolic-ref', '--short', 'HEAD');
   return root;
+}
+
+function loadCommands() {
+  Module._load = function (request, parent, isMain) {
+    if (request === 'vscode') return vscodeMock;
+    return originalLoad.call(this, request, parent, isMain);
+  };
+  try {
+    return require('../src/commands').registerAllCommands;
+  } finally {
+    Module._load = originalLoad;
+  }
 }
 
 test('nls key sets are identical in both locales', () => {
@@ -112,12 +127,15 @@ test('packaged extension manifest and locale files remain aligned', () => {
   }
 });
 
-test('log commands update both sidebar and bottom panel providers', async () => {
+test('log commands update both sidebar and bottom panel providers regardless of visibility', async () => {
+  const inputValues = [];
+  vscodeMock.window.showInputBox = async (options) => { inputValues.push(options.value); return options.value; };
   const extCtx = { subscriptions: [] };
   const repo = { root: '/repo', state: { branch: 'main', refs: { local: [], remote: [], tags: [] } }, refresh: async () => {} };
-  const makeLog = () => ({ filter: {}, refreshed: 0, cleared: 0, setFilter(patch) { Object.assign(this.filter, patch); }, refresh() { this.refreshed += 1; }, clearFilter() { this.cleared += 1; } });
+  const makeLog = () => ({ view: { visible: true }, filter: {}, refreshed: 0, cleared: 0, setFilter(patch) { Object.assign(this.filter, patch); }, refresh() { this.refreshed += 1; }, clearFilter() { this.cleared += 1; } });
   const sidebarLog = makeLog();
   const panelLog = makeLog();
+  const registerAllCommands = loadCommands();
   registerAllCommands(extCtx, {
     ctx: { repos: [repo], activeRepo: repo, refreshAll: async () => {}, setActiveRepo: () => {} },
     commitPanel: { refresh: () => {} },
@@ -135,12 +153,23 @@ test('log commands update both sidebar and bottom panel providers', async () => 
   await vscodeMock.commands.registered.get('ideaGit.logClearFilter')();
   assert.equal(sidebarLog.cleared, 1);
   assert.equal(panelLog.cleared, 1);
+  await vscodeMock.commands.registered.get('ideaGit.logSearch')();
+  assert.equal(inputValues.length, 1);
+  assert.equal(sidebarLog.filter.text, '');
+  assert.equal(panelLog.filter.text, '');
+  sidebarLog.view.visible = false;
+  panelLog.view.visible = true;
+  panelLog.filter.text = 'panel';
+  await vscodeMock.commands.registered.get('ideaGit.logSearch')();
+  assert.equal(inputValues[1], 'panel');
+  assert.equal(sidebarLog.filter.text, 'panel');
+  assert.equal(panelLog.filter.text, 'panel');
   await vscodeMock.commands.registered.get('ideaGit.refresh')();
   assert.equal(sidebarLog.refreshed, 1);
   assert.equal(panelLog.refreshed, 1);
 });
 
-test('discoverRepos registers parent repositories and depth-two nested repositories', () => {
+test('discoverRepos registers parent repositories and depth-two nested repositories', async () => {
   const parent = setupRepo();
   const workspaceSubdir = path.join(parent, 'nested', 'workspace');
   const childRoot = path.join(workspaceSubdir, 'modules', 'child-repo');
@@ -150,28 +179,99 @@ test('discoverRepos registers parent repositories and depth-two nested repositor
   git(childRoot, 'config', 'user.name', 'Test');
 
   const ctx = new GitContext({ workspaceState: { get: (_k, fallback) => fallback } });
-  ctx.discoverRepos([{ uri: { fsPath: workspaceSubdir } }]);
+  await ctx.discoverRepos([{ uri: { fsPath: workspaceSubdir } }]);
   assert.ok(ctx.repos.some((repo) => isSameOrChildPath(repo.root, parent) && isSameOrChildPath(parent, repo.root)));
   assert.ok(ctx.repos.some((repo) => isSameOrChildPath(repo.root, childRoot) && isSameOrChildPath(childRoot, repo.root)));
   ctx.dispose();
 });
 
-test('ensureRepoForFile dynamically registers outside repository files idempotently', () => {
+test('ensureRepoForFile dynamically registers outside repository files idempotently and retains the repo', async () => {
   const repoRoot = setupRepo();
   const deepFile = path.join(repoRoot, 'deep', 'nested', 'file.txt');
   fs.mkdirSync(path.dirname(deepFile), { recursive: true });
   fs.writeFileSync(deepFile, 'content\n');
   const ctx = new GitContext({ workspaceState: { get: (_k, fallback) => fallback } });
   ctx.repos = [];
-  const repo = ctx.ensureRepoForFile(deepFile);
+  let refreshed = 0;
+  ctx.on('reposChanged', () => { refreshed += 1; });
+  const repo = await ctx.ensureRepoForFile(deepFile);
   assert.ok(repo, 'repo not registered');
+  assert.ok(repo.state.branch, 'dynamic repo is refreshed before it is returned');
+  assert.ok(repo.state.refs.local.length > 0, 'dynamic repo refs are ready before repository-level commands continue');
+  assert.ok(refreshed > 0, 'dynamic registration refreshes repository UI');
   assert.equal(path.resolve(repo.root), path.resolve(repoRoot));
-  assert.equal(ctx.ensureRepoForFile(deepFile), repo);
+  assert.equal(await ctx.ensureRepoForFile(deepFile), repo);
   assert.equal(ctx.repos.length, 1);
+  let activeEvents = 0;
+  ctx.on('activeRepoChanged', () => { activeEvents += 1; });
+  assert.equal(await ctx.repoForFile(path.join(path.dirname(repoRoot), 'not-a-repo', 'file.txt')), null);
+  assert.equal(activeEvents, 0, 'unknown file never falls back to the active repository');
+  await ctx.discoverRepos([]);
+  assert.equal(ctx.repos.length, 1);
+  assert.equal(ctx.repos[0], repo);
+  assert.equal(repo.disposed, false);
+  ctx.dispose();
+});
+
+test('discoverRepos deduplicates symlinked workspace roots and emits an initial active repository', async () => {
+  const repoRoot = setupRepo();
+  const link = `${repoRoot}-link`;
+  fs.symlinkSync(repoRoot, link, 'dir');
+  const ctx = new GitContext({ workspaceState: { get: (_k, fallback) => fallback } });
+  let activeEvents = 0;
+  ctx.on('activeRepoChanged', () => { activeEvents += 1; });
+  await ctx.discoverRepos([{ uri: { fsPath: repoRoot } }, { uri: { fsPath: link } }]);
+  assert.equal(ctx.repos.length, 1);
+  assert.equal(ctx.repos[0].root, fs.realpathSync(repoRoot));
+  assert.equal(activeEvents, 1);
+  ctx.dispose();
+});
+
+test('file command resolution awaits dynamic repository discovery', async () => {
+  const repoRoot = setupRepo();
+  const deepFile = path.join(repoRoot, 'deep', 'nested', 'file.txt');
+  fs.mkdirSync(path.dirname(deepFile), { recursive: true });
+  fs.writeFileSync(deepFile, 'content\n');
+  const ctx = new GitContext({ workspaceState: { get: (_k, fallback) => fallback } });
+  ctx.repos = [];
+  let called = 0;
+  const originalEnsure = ctx.ensureRepoForFile.bind(ctx);
+  ctx.ensureRepoForFile = async (fsPath) => { called += 1; return originalEnsure(fsPath); };
+  let opened;
+  const extCtx = { subscriptions: [] };
+  const registerAllCommands = loadCommands();
+  registerAllCommands(extCtx, {
+    ctx,
+    commitPanel: {}, branchesProvider: {}, shelfProvider: {}, sidebarLog: {}, panelLog: {},
+    logManager: { openTab: async (repo, scope, options) => { opened = { repo, scope, options }; } },
+    blame: {}, output: {},
+  });
+  await vscodeMock.commands.registered.get('ideaGit.fileHistory')(vscodeMock.Uri.file(deepFile));
+  assert.equal(called, 1);
+  assert.equal(opened.repo.root, fs.realpathSync(repoRoot));
+  assert.equal(opened.options.paths, 'deep/nested/file.txt');
+  ctx.dispose();
+});
+
+test('findRepoRoot stops at the home directory and uses the containing directory for git', async () => {
+  const ctx = new GitContext({ workspaceState: { get: (_k, fallback) => fallback } });
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-home-'));
+  git(home, 'init');
+  const file = path.join(home, 'work', 'x.txt');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, 'x\n');
+  assert.equal(await ctx.findRepoRoot(file, { homeDir: home }), null);
+  const workspace = path.join(home, 'work');
+  const outside = path.join(path.dirname(home), `${path.basename(home)}-outside`);
+  fs.mkdirSync(outside, { recursive: true });
+  assert.equal(await ctx.findRepoRoot(path.join(workspace, 'x.txt'), { workspaceFolders: [workspace], homeDir: outside }), null);
   ctx.dispose();
 });
 
 test('Windows path comparisons normalize drive letter, case, spaces and Chinese text', () => {
+  assert.equal(normalizePathForComparison('C:\\Work\\My Repo', 'win32'), 'c:\\work\\my repo');
+  assert.equal(normalizePathForComparison('', 'win32'), '');
+  assert.equal(isSameOrChildPath('', 'C:\\Work\\file.txt', 'win32'), false);
   assert.ok(isSameOrChildPath('C:\\Work\\My Repo', 'c:\\work\\my repo\\中文 目录\\file.txt', 'win32'));
   assert.ok(isSameOrChildPath('d:/多仓 库/目标', 'D:\\多仓 库\\目标\\src\\a.js', 'win32'));
   assert.equal(isSameOrChildPath('C:\\Work\\RepoA', 'c:\\work\\repo-ab\\file.txt', 'win32'), false);
@@ -209,6 +309,21 @@ test('context menus require a file resource and keybindings keep the IDEA flag',
     if (entry.command === 'ideaGit.stage' || entry.command === 'ideaGit.rollbackFile') {
       assert.ok(entry.when.includes('config.ideaGit.useIdeaKeybindings'), `${entry.command} missing IDEA keybinding flag`);
     }
+  }
+});
+
+test('selection history requires a selection and clone is offered when no repository exists', () => {
+  const selection = pkg.contributes.menus['ideaGit.fileMenu'].find((item) => item.command === 'ideaGit.fileHistorySelection');
+  const clone = pkg.contributes.menus['ideaGit.fileMenu'].find((item) => item.command === 'ideaGit.cloneRepo');
+  assert.ok(selection.when.includes('editorHasSelection'));
+  assert.equal(clone.when, '!ideaGit.repository');
+});
+
+test('English reset titles retain their mode qualifiers', () => {
+  assert.equal(en['cmd.ideaGit.commitAmend'], 'Commit (Amend)');
+  assert.ok(en['cmd.ideaGit.commitReword'].includes('(Reword)'));
+  for (const mode of ['Soft', 'Mixed', 'Keep', 'Hard']) {
+    assert.ok(en[`cmd.ideaGit.commitReset${mode}`].includes(`(${mode})`));
   }
 });
 

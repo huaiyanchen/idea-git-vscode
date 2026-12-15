@@ -1253,7 +1253,7 @@
         {
           "command": "ideaGit.fileHistorySelection",
           "group": "2_git@6",
-          "when": "editorTextFocus && resourceScheme == file && ideaGit.repository"
+          "when": "editorTextFocus && editorHasSelection && resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.showCurrentRevision",
@@ -1338,7 +1338,7 @@
         {
           "command": "ideaGit.cloneRepo",
           "group": "7_git@2",
-          "when": "ideaGit.repository"
+          "when": "!ideaGit.repository"
         }
       ],
       "explorer/context": [

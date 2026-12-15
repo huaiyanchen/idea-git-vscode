@@ -3,6 +3,7 @@
 const path = require('path');
 const crypto = require('crypto');
 const fs = require('fs');
+const normalizedPathCache = new Map();
 
 function getVscode() {
   try {
@@ -82,7 +83,11 @@ function relativeTime(iso) {
 }
 
 function normalizePathForComparison(input, platform = process.platform) {
-  let value = path.resolve(String(input || ''));
+  if (!input) return '';
+  const cacheKey = `${platform}:${String(input)}`;
+  if (normalizedPathCache.has(cacheKey)) return normalizedPathCache.get(cacheKey);
+  const pathApi = platform === 'win32' ? path.win32 : path;
+  let value = pathApi.resolve(String(input));
   try {
     const realpath = fs.realpathSync.native || fs.realpathSync;
     value = realpath(value);
@@ -90,6 +95,8 @@ function normalizePathForComparison(input, platform = process.platform) {
     // Keep the lexical path for missing files and synthetic Windows paths.
   }
   if (platform === 'win32') value = value.replace(/\//g, '\\').toLowerCase();
+  normalizedPathCache.set(cacheKey, value);
+  if (normalizedPathCache.size > 1024) normalizedPathCache.delete(normalizedPathCache.keys().next().value);
   return value;
 }
 
@@ -98,7 +105,7 @@ function isSameOrChildPath(parentDir, targetPath, platform = process.platform) {
   const parent = normalizePathForComparison(parentDir, platform);
   const target = normalizePathForComparison(targetPath, platform);
   const rel = pathApi.relative(parent, target);
-  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  return rel === '' || (!rel.startsWith('..') && !pathApi.isAbsolute(rel));
 }
 
 module.exports = {

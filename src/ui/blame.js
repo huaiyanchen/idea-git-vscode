@@ -94,7 +94,7 @@ class IdeaBlameController {
       return;
     }
 
-    const repo = this.ctx.repoForFile(fsPath);
+    const repo = await this.ctx.repoForFile(fsPath);
     if (!repo) return;
     const rel = normalizeRel(path.relative(repo.root, fsPath));
     const cacheKey = `${fsPath}:${rev}`;
@@ -188,7 +188,7 @@ class IdeaBlameController {
     if (!force && key === this._lastCaretKey) return;
     this._lastCaretKey = key;
 
-    const repo = this.ctx.repoForFile(fsPath);
+    const repo = await this.ctx.repoForFile(fsPath);
     if (!repo) return;
     const rel = normalizeRel(path.relative(repo.root, fsPath));
     const entries = await repo.getBlame(rel, undefined, { start: line, end: line });

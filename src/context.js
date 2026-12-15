@@ -1,8 +1,10 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
 const { EventEmitter } = require('events');
 const { Repo, resolveGitDir } = require('./git/repo');
 const { getConfig, isSameOrChildPath, normalizeRel, normalizePathForComparison } = require('./util');
@@ -10,6 +12,7 @@ const { getConfig, isSameOrChildPath, normalizeRel, normalizePathForComparison }
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', 'target', '.venv', 'venv', '__pycache__', '.idea', '.vscode']);
 const MAX_REPOS = 24;
 const DEFAULT_CL_ID = 'default';
+const execFileAsync = promisify(execFile);
 
 class GitContext extends EventEmitter {
   constructor(extensionContext) {
@@ -17,6 +20,9 @@ class GitContext extends EventEmitter {
     this.ext = extensionContext;
     this.repos = [];
     this.activeRepo = null;
+    this._dynamicRoots = new Set();
+    this._workspaceFolders = [];
+    this._ensurePromises = new Map();
     this._changelists = this._loadState('ideaGit.changelists', {
       activeId: DEFAULT_CL_ID,
       lists: [{ id: DEFAULT_CL_ID, name: 'Changes', comment: '' }],
@@ -41,14 +47,15 @@ class GitContext extends EventEmitter {
     }
   }
 
-  discoverRepos(workspaceFolders = []) {
+  async discoverRepos(workspaceFolders = []) {
+    this._workspaceFolders = workspaceFolders.map((folder) => typeof folder === 'string' ? folder : folder.uri.fsPath);
     const depthLimit = Math.min(3, Math.max(0, Number(getConfig('scanSubfolders', 2))));
     const foundRoots = [];
     const seen = new Set();
 
     const scan = (dir, depth) => {
       if (foundRoots.length >= MAX_REPOS) return;
-      const resolved = path.resolve(dir);
+      const resolved = this.normalizeRoot(dir);
       if (seen.has(resolved)) return;
       if (resolveGitDir(resolved)) {
         seen.add(resolved);
@@ -70,7 +77,7 @@ class GitContext extends EventEmitter {
 
     for (const folder of workspaceFolders) {
       const fsPath = typeof folder === 'string' ? folder : folder.uri.fsPath;
-      const parentRoot = this.findRepoRoot(fsPath);
+      const parentRoot = await this.findRepoRoot(fsPath, { allowWorkspaceParent: true });
       if (parentRoot) {
         const resolved = this.normalizeRoot(parentRoot);
         if (!seen.has(resolved)) {
@@ -81,13 +88,19 @@ class GitContext extends EventEmitter {
       scan(fsPath, 0);
     }
 
+    for (const root of this._dynamicRoots) {
+      if (seen.has(root)) continue;
+      seen.add(root);
+      foundRoots.push(root);
+    }
+
     // Dispose removed repos
     const nextSet = new Set(foundRoots);
     for (const old of this.repos) {
-      if (!nextSet.has(old.root)) old.dispose();
+      if (!nextSet.has(this.normalizeRoot(old.root))) old.dispose();
     }
 
-    const existingMap = new Map(this.repos.map((r) => [r.root, r]));
+    const existingMap = new Map(this.repos.map((r) => [this.normalizeRoot(r.root), r]));
     this.repos = foundRoots.map((root) => {
       if (existingMap.has(root)) return existingMap.get(root);
       const r = new Repo(root);
@@ -95,8 +108,9 @@ class GitContext extends EventEmitter {
       return r;
     });
 
-    if (!this.activeRepo || !nextSet.has(this.activeRepo.root)) {
+    if (!this.activeRepo || !nextSet.has(this.normalizeRoot(this.activeRepo.root))) {
       this.activeRepo = this.repos[0] || null;
+      this.emit('activeRepoChanged', this.activeRepo);
     }
     this.emit('reposChanged', this.repos);
     return this.repos;
@@ -106,25 +120,37 @@ class GitContext extends EventEmitter {
     return normalizePathForComparison(root);
   }
 
-  findRepoRoot(fsPath) {
+  async findRepoRoot(fsPath, options = {}) {
     if (!fsPath) return null;
+    const workspaceFolders = (options.workspaceFolders || this._workspaceFolders)
+      .map((folder) => path.resolve(folder));
+    const homeDir = path.resolve(options.homeDir || os.homedir());
+    const stopAtWorkspace = (current) => !options.allowWorkspaceParent && workspaceFolders.some((folder) => current === folder);
     let current = path.resolve(fsPath);
+    const fileDirectory = path.dirname(current);
     try {
       if (fs.statSync(current).isFile()) current = path.dirname(current);
     } catch {
       current = path.dirname(current);
     }
     while (true) {
+      if (current === homeDir) break;
       if (resolveGitDir(current)) return current;
+      if (stopAtWorkspace(current)) break;
+      if (!options.allowWorkspaceParent && workspaceFolders.some((folder) => isSameOrChildPath(current, folder))) break;
       const parent = path.dirname(current);
       if (parent === current) break;
       current = parent;
     }
     try {
-      const topLevel = execFileSync(getConfig('gitPath', 'git') || 'git', [
-        '-C', path.resolve(fsPath), 'rev-parse', '--show-toplevel',
-      ], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-      return topLevel && resolveGitDir(topLevel) ? topLevel : null;
+      const { stdout } = await execFileAsync(getConfig('gitPath', 'git') || 'git', [
+        '-C', fileDirectory, 'rev-parse', '--show-toplevel',
+      ], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+      const topLevel = stdout.trim();
+      const normalizedHome = this.normalizeRoot(homeDir);
+      const outsideWorkspace = !workspaceFolders.some((folder) => isSameOrChildPath(folder, topLevel));
+      const stoppedAtWorkspace = workspaceFolders.some((folder) => path.resolve(folder) === current);
+      return topLevel && this.normalizeRoot(topLevel) !== normalizedHome && !(outsideWorkspace && stoppedAtWorkspace) && resolveGitDir(topLevel) ? topLevel : null;
     } catch {
       return null;
     }
@@ -133,42 +159,47 @@ class GitContext extends EventEmitter {
   registerRepo(root) {
     const normalized = this.normalizeRoot(root);
     const existing = this.repos.find((repo) => this.normalizeRoot(repo.root) === normalized);
-    if (existing) return existing;
-    const repo = new Repo(root);
+    if (existing) {
+      this._dynamicRoots.add(normalized);
+      return existing;
+    }
+    const repo = new Repo(normalized);
+    this._dynamicRoots.add(normalized);
     repo.on('change', (ev) => this.emit('repoChange', ev));
     this.repos.push(repo);
     if (!this.activeRepo) this.activeRepo = repo;
+    this.emit('activeRepoChanged', this.activeRepo);
     this.emit('reposChanged', this.repos);
     return repo;
   }
 
-  ensureRepoForFile(fsPath) {
+  async ensureRepoForFile(fsPath) {
     if (!fsPath) return null;
     let best = null;
     for (const repo of this.repos) {
       if (isSameOrChildPath(repo.root, fsPath) && (!best || repo.root.length > best.root.length)) best = repo;
     }
     if (best) return best;
-    const root = this.findRepoRoot(fsPath);
-    if (!root) return null;
-    const repo = this.registerRepo(root);
-    repo.refresh().catch(() => {});
-    return repo;
+    const key = this.normalizeRoot(fsPath);
+    if (this._ensurePromises.has(key)) return this._ensurePromises.get(key);
+    const promise = (async () => {
+      const root = await this.findRepoRoot(fsPath);
+      if (!root) return null;
+      const repo = this.registerRepo(root);
+      await repo.refresh();
+      return repo;
+    })().finally(() => this._ensurePromises.delete(key));
+    this._ensurePromises.set(key, promise);
+    return promise;
   }
 
   async refreshAll(opts) {
     await Promise.all(this.repos.map((r) => r.refresh(opts).catch(() => {})));
   }
 
-  repoForFile(fsPath) {
+  async repoForFile(fsPath) {
     if (!fsPath) return this.activeRepo;
-    let best = null;
-    for (const r of this.repos) {
-      if (isSameOrChildPath(r.root, fsPath)) {
-        if (!best || r.root.length > best.root.length) best = r;
-      }
-    }
-    return best || this.activeRepo;
+    return this.ensureRepoForFile(fsPath);
   }
 
   setActiveRepo(repo) {
