@@ -45,7 +45,7 @@
 - P1 完成：Commit/Shelf 双 Tab、`.git/idea-shelf/` 补丁存储、节点上下文菜单、键盘与预览 Diff、Popover 防溢出、原生诊断检查。
 - P2 完成：Compare with Current / Compare Versions 专用视图与 Swap Branches、单文件 Revert Selected Changes、Blame Age/Author Heatmap 与 -w/-M/-C、原生 Merge Editor 与逐文件 Yours/Theirs。
 - Log 回归：恢复历史编辑、Squash/Rebase、Reset、文件 Cherry-Pick/Get/History、复制路径、详情双时间与键盘导航。
-- `test/workbench.test.js`、`test/review.test.js`、`test/p2.test.js`、`test/blame.test.js`、`test/round4.test.js`、`test/round5.test.js`、`test/round6.test.js` 覆盖清单、双语键集一致性（含运行时 `src/i18n.js` 词典取值）、命令注册集合、多仓模型、目录树、提交图、对比模型与面板渲染、Shelf 存储、选区历史解析、Blame 参数与热力分档、冲突合并流程、日志分页（loadMore/hasMore）与删除态搁置；当前共 64 项。
+- `test/workbench.test.js`、`test/review.test.js`、`test/p2.test.js`、`test/blame.test.js`、`test/round4.test.js`、`test/round5.test.js`、`test/round6.test.js` 覆盖清单、双语键集一致性（含运行时 `src/i18n.js` 词典取值）、命令注册集合、多仓模型、目录树、提交图、对比模型与面板渲染、Shelf 存储、选区历史解析、Blame 参数与热力分档、冲突合并流程、日志分页（loadMore/hasMore）与删除态搁置；当前共 97 项。
 
 ## 5. v1.1.1 热修记录（2026-12-15）
 
@@ -54,11 +54,11 @@
 - 菜单与本地化：恢复 4 个被 `when: "false"` 隐藏的 Git 子菜单项；所有命令统一 `%cmd.category%`，清理中英命令标题并保持 en/zh 键集一致。
 - 底部面板联动：`panelLog` 进入命令服务，Log 刷新、搜索、筛选、清除筛选和按分支筛选会同步作用到侧栏与底部面板，两个视图使用独立筛选上下文键。
 - 路径与路由：归一化仅用于去重和归属比较，`Repo.root` 与 Changelist/收藏持久化键保留词法路径（v1.1.1 真实根旧键仍可读）；仓内相对路径先按词法计算、越界时回退真实路径，仍越界则拒绝并提示。`ensureRepoForFile` 为异步 API，找不到仓库返回 `null`。
-- 缺失仓库提示：工作区无仓库时提示"当前工作区没有 Git 仓库"，文件无归属时提示一次后终止（Blame、选区历史等此前静默或重复提示）。
+- 缺失仓库提示：工作区无仓库时提示"当前工作区没有 Git 仓库"，文件无归属时提示一次后终止（选区历史等此前静默或重复提示）；被动行内 Blame 保持静默以免混合工作区里每切一个文件弹一次，显式 Annotate 仍提示一次。
 - 生命周期与菜单：动态仓库注册会发送 `activeRepoChanged`/`reposChanged`，删除后由扫描清理；失败探测短期去重。父菜单只要求文件资源，仓库条件下沉到子项，Clone 在无仓库时可达。
 - Log 与 UI：两侧筛选和搜索始终同步，提示双语；作者下拉框以按钮为锚点，下方展开、空间不足时上翻，并避免横向溢出。
 - Log 弹层：顶部坐标保留 4px 下限，超高弹层按视口收缩；日期与视图选项按钮停止冒泡，弹层不再被自身点击关闭。
-- 验证：`npm test` 92 项全量通过（含 `core.autocrlf=true/false` 干净检出），`npm run build` 通过；VSIX 打包并解包确认包含 `extension/package.nls.zh-cn.json`。
+- 验证：`npm test` 97 项全量通过（含 `core.autocrlf=true/false` 干净检出），`npm run build` 通过；VSIX 打包并解包确认包含 `extension/package.nls.zh-cn.json`。
 
 ## 6. 复核修复记录（第二轮）
 
