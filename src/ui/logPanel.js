@@ -190,7 +190,12 @@ const LOG_CLIENT_JS = String.raw`
         refs.appendChild(el);
       }
       row.onclick = (e) => selectCommit(c, e);
-      row.oncontextmenu = (e) => { e.preventDefault(); showCommitMenu(c, e.clientX, e.clientY); };
+      row.oncontextmenu = (e) => {
+        e.preventDefault();
+        const id = c.repoRoot + '::' + c.sha;
+        if (!state.selectedShas.includes(id)) selectCommit(c, null);
+        showCommitMenu(c, e.clientX, e.clientY);
+      };
       listEl.appendChild(row);
     }
   }
@@ -337,6 +342,9 @@ const LOG_CLIENT_JS = String.raw`
       e.preventDefault();
       index = Math.max(0, Math.min(state.commits.length - 1, index + (e.key === 'ArrowDown' ? 1 : -1)));
       if (state.commits[index]) selectCommit(state.commits[index], e);
+    } else if (e.key === 'Enter') {
+      const file = (state.activeDetails && state.activeDetails.files && state.activeDetails.files[0]) || null;
+      if (file) fileAction('diffCommitFile', file);
     }
   };
   doc.addEventListener('click', closePop);
@@ -353,6 +361,7 @@ const LOG_CLIENT_JS = String.raw`
       state.loading = false;
       updateFilterPills(); renderBranches(); renderCommits(!!msg.append);
     } else if (msg.type === 'details') {
+      state.activeDetails = msg.detail || null;
       renderDetails(msg.detail);
     } else if (msg.type === 'authors') {
       openPop([
@@ -570,7 +579,11 @@ class LogPanelManager {
       repo.off('change', onRepoChange);
       this.tabs.delete(key);
     });
-    panel.webview.onDidReceiveMessage(msg => session.handle(msg));
+    panel.webview.onDidReceiveMessage((msg) => {
+      Promise.resolve(session.handle(msg)).catch((err) => {
+        vscode.window.showErrorMessage(`IDEA Git: ${err?.message || err}`);
+      });
+    });
     await session.push();
     return entry;
   }

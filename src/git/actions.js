@@ -65,9 +65,22 @@ async function addToGitignore(repo, relPaths) {
 }
 
 async function revertCommitFile(repo, sha, relPath) {
-  const diff = await runGit(repo.root, ['diff', `${sha}^`, sha, '--', normalizeRel(relPath)]);
-  if (!diff.stdout.trim()) throw new Error('This commit has no changes for the selected file.');
-  await runGit(repo.root, ['apply', '--reverse', '--whitespace=nowarn', '-'], { stdin: diff.stdout });
+  const clean = normalizeRel(relPath);
+  const parentsRes = await runGit(repo.root, ['rev-list', '--parents', '-n', '1', sha], { allowNonZero: true });
+  const parents = parentsRes.stdout.trim().split(/\s+/).slice(1);
+  let diff;
+  if (parents.length > 1) {
+    diff = await runGit(repo.root, ['diff', `${sha}^1`, sha, '--', clean], { allowNonZero: true });
+  } else {
+    diff = await runGit(repo.root, ['show', '--format=', sha, '--', clean], { allowNonZero: true });
+  }
+  if (diff.code !== 0 || !diff.stdout.trim()) {
+    throw new Error(`无法反向撤销 ${clean}：该提交未修改此文件，或文件在此提交之后已被修改。`);
+  }
+  const applied = await runGit(repo.root, ['apply', '--reverse', '--whitespace=nowarn', '-'], { stdin: diff.stdout, allowNonZero: true });
+  if (applied.code !== 0) {
+    throw new Error(`该文件在此提交之后已被修改，无法直接反向撤销（${clean}）。`);
+  }
   await repo.refresh({ skipRefs: true, skipStashes: true });
 }
 

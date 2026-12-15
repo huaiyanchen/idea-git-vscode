@@ -45,7 +45,7 @@
 - P1 完成：Commit/Shelf 双 Tab、`.git/idea-shelf/` 补丁存储、节点上下文菜单、键盘与预览 Diff、Popover 防溢出、原生诊断检查。
 - P2 完成：Compare with Current / Compare Versions 专用视图与 Swap Branches、单文件 Revert Selected Changes、Blame Age/Author Heatmap 与 -w/-M/-C、原生 Merge Editor 与逐文件 Yours/Theirs。
 - Log 回归：恢复历史编辑、Squash/Rebase、Reset、文件 Cherry-Pick/Get/History、复制路径、详情双时间与键盘导航。
-- `test/workbench.test.js` / `test/review.test.js` / `test/p2.test.js` 覆盖清单、NLS 键集一致性、命令注册集合、多仓模型、目录树、提交图、对比模型、Shelf 存储与选区历史解析；当前共 34 项。
+- `test/workbench.test.js`、`test/review.test.js`、`test/p2.test.js`、`test/blame.test.js` 覆盖清单、双语键集一致性（含运行时 `src/i18n.js` 词典）、命令注册集合、多仓模型、目录树、提交图、对比模型与面板渲染、Shelf 存储、选区历史解析、Blame 参数与热力分档、冲突合并流程；当前共 43 项。
 
 ## 5. 复核修复记录（第二轮）
 
@@ -55,7 +55,14 @@
 - 侧边栏 Log 回到单仓口径并恢复 `ideaGit.logFiltered` 与筛选摘要；分支树补齐 ahead/behind/gone。
 - Shelf 视图与 unshelvePick 统一读补丁搁置，标准 git stash 单列一组；菜单 when 条件与快捷键补齐 IDEA 约定。
 
-## 6. 后续可选增强清单
+## 6. 第三轮审查修复
+
+- 测试与行尾：`.gitattributes` 统一 LF，Webview 解析正则兼容 CRLF，仓库测试固定 `core.autocrlf` 并使用实际分支名。
+- Blame：热力图按 8 档量化、作者色相稳定映射、`-w/-M/-C` 独立开关、Show Diff 走 `repoRoot` 解析仓库。
+- 冲突：仅保留「保留冲突两侧」语义并先打开文件，合并编辑器打开失败时回落三方 diff，`mergeEditorAvailable` 用后复位。
+- 比较与历史：Compare Versions 与 Squash 按提交时间排序，对比视图本地化并使用目录树，右侧文件支持反向撤销且错误提示本地化。
+
+## 7. 后续可选增强清单
 
 1. **扩展自动化测试覆盖**：目前已有清单冒烟与解析器/缓存单元测试（11 项），后续可补充真实临时仓库的 `git` 写操作测试（`actions.js`）以及 Commit / Log 面板假 DOM 交互测试。
 2. **历史归档资料**：早期未随 VSIX 打包的参考截图与过程笔记（`docs/idea-vcs-features.md`、`docs/reference/`、`research/screenshots/`、`SESSION.md`）按需补录即可，不影响开发与发布。

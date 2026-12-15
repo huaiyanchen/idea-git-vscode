@@ -19,7 +19,11 @@ class SidebarLogViewProvider {
     view.webview.options = { enableScripts: true };
     view.webview.html = renderLogHtml(getNonce(), !this.panelMode, this.ctx._loadState('ideaGit.logPanelWidths', {}));
     this.session = new LogSession(this.ctx, view.webview, this.scopedRepos(), this.filter, !this.panelMode);
-    view.webview.onDidReceiveMessage(msg => this.session.handle(msg));
+    view.webview.onDidReceiveMessage((msg) => {
+      Promise.resolve(this.session.handle(msg)).catch((err) => {
+        vscode.window.showErrorMessage(`IDEA Git: ${err?.message || err}`);
+      });
+    });
     this.updateContext();
     this.refresh();
   }

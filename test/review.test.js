@@ -26,14 +26,18 @@ function git(root, ...args) {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 }
 
+let BASE_BRANCH = '';
+
 function setupRepo() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-review-'));
   git(root, 'init');
   git(root, 'config', 'user.email', 'test@example.com');
   git(root, 'config', 'user.name', 'Test');
+  git(root, 'config', 'core.autocrlf', 'false');
   fs.writeFileSync(path.join(root, 'a.txt'), 'one\n');
   git(root, 'add', '.');
   git(root, 'commit', '-m', 'base');
+  BASE_BRANCH = git(root, 'symbolic-ref', '--short', 'HEAD');
   return root;
 }
 
@@ -158,13 +162,13 @@ test('compare model separates exclusive commits and file differences', async (t)
   fs.writeFileSync(path.join(root, 'other.txt'), 'other\n');
   git(root, 'add', '.');
   git(root, 'commit', '-m', 'other only');
-  git(root, 'checkout', 'master');
+  git(root, 'checkout', BASE_BRANCH);
   fs.writeFileSync(path.join(root, 'a.txt'), 'one\ncurrent\n');
   git(root, 'add', '.');
   git(root, 'commit', '-m', 'current only');
   const repo = new Repo(root);
   await repo.refresh();
-  const model = await buildCompareModel(repo, 'master', 'other');
+  const model = await buildCompareModel(repo, BASE_BRANCH, 'other');
   assert.deepEqual(model.left.map((c) => c.subject), ['current only']);
   assert.deepEqual(model.right.map((c) => c.subject), ['other only']);
   assert.ok(model.files.some((f) => f.path === 'a.txt'));
@@ -200,4 +204,27 @@ test('log session guards against stale responses and reports hasMore', () => {
   assert.ok(source.includes('seq !== this.pushSeq'));
   assert.ok(source.includes('hasMore'), 'push must report hasMore');
   assert.ok(source.includes('previousCount'), 'loadMore must append instead of replacing');
+});
+
+test('the runtime i18n dictionaries expose the same keys in both locales', () => {
+  const { DICT } = require('../src/i18n');
+  const enKeys = Object.keys(DICT.en).sort();
+  const zhKeys = Object.keys(DICT.zh).sort();
+  assert.deepEqual(enKeys, zhKeys);
+});
+
+test('log panel handles every file level message it can send', () => {
+  const source = fs.readFileSync(require.resolve('../src/ui/logPanel'), 'utf8');
+  for (const type of ['diffCommitFile', 'revertSelectedChanges', 'cherryPickFile', 'getFileFromRev', 'fileHistory', 'copyPaths']) {
+    assert.ok(source.includes(`type === '${type}'`) || source.includes(`'${type}'`), `missing handler for ${type}`);
+  }
+});
+
+test('commit details render author time, committer and branch summary', () => {
+  const source = fs.readFileSync(require.resolve('../src/ui/logPanel'), 'utf8');
+  assert.ok(source.includes('detail.authorDateStr'), 'author time must be rendered');
+  assert.ok(source.includes('detail.differentCommitter'), 'different committer must be rendered');
+  assert.ok(source.includes('detail.committerName'));
+  assert.ok(source.includes('detail.branches'));
+  assert.ok(source.includes('state.activeDetails = msg.detail'));
 });

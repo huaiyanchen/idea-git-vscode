@@ -858,7 +858,7 @@
         },
         {
           "command": "ideaGit.revertSelectedChanges",
-          "when": "ideaGit.repository"
+          "when": "false"
         },
         {
           "command": "ideaGit.blameOptions",

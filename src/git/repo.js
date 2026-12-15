@@ -215,6 +215,8 @@ class Repo extends EventEmitter {
     }
 
     if (filter.noMerges) args.push('--no-merges');
+    // `range` is an explicit rev range (e.g. `a..b`) pushed as a revision argument,
+    // so it must stay a single positional argument for git log.
     if (filter.range) args.push(filter.range);
     if (filter.author) args.push(`--author=${filter.author}`);
     if (filter.since) args.push(`--since=${filter.since}`);
@@ -245,6 +247,13 @@ class Repo extends EventEmitter {
     const files = parseNameStatus(res.stdout);
     this._setBoundedCache(this._commitFilesCache, sha, files);
     return files;
+  }
+
+  async getFirstParent(sha) {
+    const res = await runGit(this.root, ['rev-list', '--parents', '-n', '1', sha], { allowNonZero: true });
+    if (res.code !== 0) return '';
+    const parts = res.stdout.trim().split(/\s+/);
+    return parts.length > 1 ? parts[1] : '';
   }
 
   async getCommitBody(sha) {

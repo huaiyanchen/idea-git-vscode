@@ -10,10 +10,31 @@ function safeIsoDate(ms) {
   return Number.isNaN(d.getTime()) ? '' : d.toISOString();
 }
 
-function blameColor(entry, mode, oldest, newest, authors) {
-  if (mode === 'author') return `hsla(${(Math.max(0, authors.indexOf(entry.author)) * 67) % 360},70%,60%,0.25)`;
-  const ratio = newest === oldest ? 1 : Math.max(0, Math.min(1, (entry.authorTime * 1000 - oldest) / (newest - oldest)));
-  return `hsla(${Math.round(15 + ratio * 190)},70%,55%,0.28)`;
+const HEAT_BUCKETS = 8;
+const AUTHOR_HUES = new Map();
+
+/** Stable hue per author so the same author keeps the same colour across files. */
+function authorHue(author) {
+  const key = String(author || '');
+  if (!AUTHOR_HUES.has(key)) {
+    const hash = [...key].reduce((acc, ch) => (acc * 31 + ch.charCodeAt(0)) >>> 0, 7);
+    AUTHOR_HUES.set(key, Math.floor((hash % 360) / (360 / HEAT_BUCKETS)) * (360 / HEAT_BUCKETS));
+  }
+  return AUTHOR_HUES.get(key);
+}
+
+/**
+ * Quantized heat map colour. Age mode uses a fixed number of buckets so the
+ * number of decoration types stays bounded regardless of file size.
+ */
+function blameColor(entry, mode, oldest, newest) {
+  if (mode === 'author') {
+    return `hsla(${authorHue(entry.author)},70%,60%,0.25)`;
+  }
+  const ratio = newest === oldest ? 1 : Math.max(0, Math.min(1, (entry.authorTime - oldest) / (newest - oldest)));
+  const bucket = Math.min(HEAT_BUCKETS - 1, Math.floor(ratio * HEAT_BUCKETS));
+  const hue = Math.round(15 + (bucket / (HEAT_BUCKETS - 1)) * 190);
+  return `hsla(${hue},70%,55%,0.28)`;
 }
 
 class IdeaBlameController {
@@ -132,13 +153,15 @@ class IdeaBlameController {
   applyHeatmap(editor, entries) {
     for (const deco of this.heatDecos) deco.dispose();
     this.heatDecos = [];
-    const times = entries.map(e => e.authorTime * 1000).filter(Number.isFinite);
+    const mode = getConfig('blameColorMode', this.colorMode || 'age');
+    this.colorMode = mode;
+    const times = entries.map(e => e.authorTime).filter(Number.isFinite);
+    if (!times.length) return;
     const oldest = Math.min(...times), newest = Math.max(...times);
-    const authors = [...new Set(entries.map(e => e.author))].sort();
     const buckets = new Map();
     for (const entry of entries) {
       if (/^0+$/.test(entry.sha)) continue;
-      const color = blameColor(entry, this.colorMode, oldest, newest, authors);
+      const color = blameColor(entry, mode, oldest, newest);
       if (!buckets.has(color)) buckets.set(color, []);
       const line = Math.max(0, entry.line - 1);
       buckets.get(color).push(new vscode.Range(line, 0, line, 0));
@@ -193,6 +216,12 @@ class IdeaBlameController {
         renderOptions: { after: { contentText: text } },
       },
     ]);
+  }
+
+  clearHeat(editor) {
+    for (const deco of this.heatDecos) deco.dispose();
+    this.heatDecos = [];
+    if (editor) for (const deco of this.heatDecos) editor.setDecorations(deco, []);
   }
 
   dispose() {

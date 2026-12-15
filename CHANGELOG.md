@@ -21,3 +21,6 @@
 - Fix the Log panel inline script (stray template marker, single VS Code API instance), route branch/commit actions to the owning repository, and add request-sequence guards plus incremental paging.
 - Unify the Shelf tree on the patch-based shelf store (`.git/idea-shelf/`) while keeping standard `git stash` entries visible under a separate group.
 - Parse selection history with a NUL-separated format and only open the panel after the Git command succeeds.
+- Behavior change: `ideaGit.blameIgnoreWhitespace` now controls only `-w`; `-M` (moved lines) and `-C` (copied lines) are controlled by the new `ideaGit.blameDetectMoves` and `ideaGit.blameDetectCopies` settings.
+- Blame heat maps are quantized to a fixed number of buckets and author colours are stable across files.
+- The compare view is fully localized, uses the aggregated file tree and keeps its title in sync when swapping refs.
