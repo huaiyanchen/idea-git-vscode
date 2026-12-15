@@ -403,7 +403,7 @@ const LOG_CLIENT_JS = String.raw`
 
   if (typeof window !== 'undefined') window.addEventListener('message', (e) => onHostMessage(e.data));
   renderDetails(null);
-  return { state, onHostMessage, renderCommits, renderBranches, selectCommit, openPop };
+  return { state, onHostMessage, renderCommits, renderBranches, selectCommit, openPop, showCommitMenu };
 })`;
 
 function renderLogHtml(nonce, compact = false, widths = null) {
@@ -623,4 +623,4 @@ class LogPanelManager {
 
   dispose() { for (const e of this.tabs.values()) e.panel.dispose(); this.tabs.clear(); }
 }
-module.exports={LogPanelManager,LogSession,buildGraphSvg,renderLogHtml,LOG_CLIENT_JS};
+module.exports={LogPanelManager,LogSession,buildGraphSvg,renderLogHtml,LOG_CLIENT_JS,getPanelWidths};

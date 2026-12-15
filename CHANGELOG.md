@@ -32,3 +32,4 @@
 - Fix the Compare view so the changed-file tree reaches the webview, keep merge commit lanes inside the graph bounds and restore the `HEAD (current)` scope entry in the Log branch tree.
 - Only offer `Undo Commit` for the current HEAD commit, refresh the Commit tab when switching back from Shelf and preview the diff on a single click.
 - Keep Blame heat maps per editor and remove the duplicated webview strings from `package.nls.json`.
+- Keep the Blame heat map editor set consistent so annotating a second file never breaks the heat map, and re-read the Git state before resolving the commit panel focus targets.

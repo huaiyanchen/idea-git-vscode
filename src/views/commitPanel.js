@@ -854,7 +854,11 @@ class CommitPanelProvider {
 
   async focusFilesForCommit(files) {
     if (!this._view) { this._pendingFocusFiles = files; return; }
-    await this.refresh(true);
+    // Re-read the git state so files that just entered version control are part
+    // of the model; the model alone would still use the cached repository state.
+    if (typeof this.ctx.refreshAll === 'function') {
+      await this.ctx.refreshAll({ showIgnored: this._opts.showIgnored, includeUntracked: this._opts.includeUntracked });
+    }
     const ids = [];
     const model = buildCommitModel(this.ctx.repos, this.ctx.getChangelists(), this._opts);
     for (const file of files) {
@@ -1505,4 +1509,5 @@ module.exports = {
   buildCommitModel,
   compactDirectoryChains,
   COMMIT_CLIENT_JS,
+  sanitizeFileName,
 };

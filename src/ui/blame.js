@@ -227,6 +227,7 @@ class IdeaBlameController {
       const decos = this.heatDecos.get(editor) || [];
       for (const deco of decos) deco.dispose();
       this.heatDecos.delete(editor);
+      if (this._heatEditors) this._heatEditors.delete(editor);
       return;
     }
     // No editor given: dispose every decoration type we created.
@@ -234,7 +235,7 @@ class IdeaBlameController {
       const decos = this.heatDecos.get(editorKey) || [];
       for (const deco of decos) deco.dispose();
     }
-    this._heatEditors = [];
+    this._heatEditors = new Set();
   }
 
   dispose() {
