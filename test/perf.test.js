@@ -285,6 +285,43 @@ test('refreshAll keeps the number of parallel repository refreshes bounded', asy
   ctx.dispose();
 });
 
+test('refreshAll clamps a manually edited concurrency setting to 32', async () => {
+  const contextPath = require.resolve('../src/context');
+  const utilPath = require.resolve('../src/util');
+  const originalContext = require.cache[contextPath];
+  const originalUtil = require.cache[utilPath];
+  delete require.cache[contextPath];
+  const util = require('../src/util');
+  require.cache[utilPath].exports = {
+    ...util,
+    getConfig: (key, fallback) => key === 'refreshConcurrency' ? 1000 : fallback,
+  };
+  let GitContext;
+  try {
+    ({ GitContext } = require('../src/context'));
+  } finally {
+    if (originalContext) require.cache[contextPath] = originalContext;
+    else delete require.cache[contextPath];
+    if (originalUtil) require.cache[utilPath] = originalUtil;
+    else delete require.cache[utilPath];
+  }
+  const ctx = new GitContext({ workspaceState: { get: (_key, fallback) => fallback } });
+  let running = 0;
+  let peak = 0;
+  ctx.repos = Array.from({ length: 40 }, () => ({
+    refresh: async () => {
+      running += 1;
+      peak = Math.max(peak, running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running -= 1;
+    },
+    dispose() {},
+  }));
+  await ctx.refreshAll();
+  assert.equal(peak, 32);
+  ctx.dispose();
+});
+
 test('an invisible log view does not pull git data', async () => {
   const vscodeMock = {
     env: { language: 'en' },

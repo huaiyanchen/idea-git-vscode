@@ -29,7 +29,7 @@
 - Detect every reference of a large repository: the fingerprint of the references no longer stops after the first 500 entries, so a branch that is added to a repository with more than 500 branches is noticed.
 - Bound the author statistics: the author list stops after the configured number of commits instead of walking the whole history.
 - Never hand a revision that looks like an option to Git.
-- Cap the concurrency setting at 32, so a large value cannot start every repository at once, and cap the wait for the coalesced view refresh at one second, so a continuous stream of changes cannot starve it.
+- Cap the concurrency setting at 32 both in the settings schema and at runtime, so a manually edited large value cannot start every repository at once, and cover the coalesced view refresh with a regression test for continuous changes.
 
 ## 1.1.1
 

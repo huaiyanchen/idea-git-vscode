@@ -45,7 +45,7 @@
 - P1 完成：Commit/Shelf 双 Tab、`.git/idea-shelf/` 补丁存储、节点上下文菜单、键盘与预览 Diff、Popover 防溢出、原生诊断检查。
 - P2 完成：Compare with Current / Compare Versions 专用视图与 Swap Branches、单文件 Revert Selected Changes、Blame Age/Author Heatmap 与 -w/-M/-C、原生 Merge Editor 与逐文件 Yours/Theirs。
 - Log 回归：恢复历史编辑、Squash/Rebase、Reset、文件 Cherry-Pick/Get/History、复制路径、详情双时间与键盘导航。
-- `test/workbench.test.js`、`test/review.test.js`、`test/p2.test.js`、`test/blame.test.js`、`test/round4.test.js`、`test/round5.test.js`、`test/round6.test.js`、`test/perf.test.js`、`test/perfExtension.test.js`、`test/v112ui.test.js`、`test/timeout.test.js` 覆盖清单、双语键集一致性（含运行时 `src/i18n.js` 词典取值）、命令注册集合、多仓模型、目录树、提交图、对比模型与面板渲染、Shelf 存储、选区历史解析、Blame 参数与热力分档、冲突合并流程、日志分页（loadMore/hasMore）与删除态搁置、并发限流与刷新范围、Git 超时分级与引用指纹；当前共 139 项。
+- `test/workbench.test.js`、`test/review.test.js`、`test/p2.test.js`、`test/blame.test.js`、`test/round4.test.js`、`test/round5.test.js`、`test/round6.test.js`、`test/perf.test.js`、`test/perfExtension.test.js`、`test/v112fix.test.js`、`test/v112ui.test.js`、`test/timeout.test.js` 覆盖清单、双语键集一致性（含运行时 `src/i18n.js` 词典取值）、命令注册集合、多仓模型、目录树、提交图、对比模型与面板渲染、Shelf 存储、选区历史解析、Blame 参数与热力分档、冲突合并流程、日志分页（loadMore/hasMore）与删除态搁置、并发限流与刷新范围、Git 超时分级与引用指纹；当前共 151 项。
 
 ## 5. v1.1.2 多仓性能记录（2026-12-15）
 
@@ -57,7 +57,7 @@
 - 超时保护：`runGit` 读命令 30 秒、慢读（blame/log/shortlog/diff）2 分钟、写命令 5 分钟、网络传输 30 分钟，超时以 `ETIMEDOUT` 结束并复位刷新状态。
 - 扫描上限：`ideaGit.maxRepos` 默认 64 可配置，`SKIP_DIRS` 补齐 .gradle、vendor、bin、obj、.next、coverage 等重目录。
 - 界面与缺陷：Log 三栏响应式、顶栏按钮不再被挤出视口、`.r-hdr` 补 flex；弹层 placeholder 按场景；分支菜单补分支名；Today/Yesterday 本地化；关闭标注清热力图；DAG 泳道不再覆写主干轨；Windows decorations 盘符大小写归一化；Push 弹窗逐仓容错。
-- 验证：`npm test` 139 项全量通过（含 `core.autocrlf=true/false` 干净检出），`npm run build` 通过；VSIX 打包并解包确认包含 `extension/package.nls.zh-cn.json`（en/zh 各 167 键）。
+- 验证：`npm test` 151 项全量通过（含 `core.autocrlf=true/false` 干净检出），`npm run build` 通过；VSIX 打包并解包确认包含 `extension/package.nls.zh-cn.json`（en/zh 各 167 键）。
 
 ## 6. v1.1.1 热修记录（2026-12-15）
 

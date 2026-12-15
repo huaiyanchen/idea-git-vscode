@@ -79,7 +79,7 @@ class FakeContext {
 }
 
 /** Load src/extension.js with a fake GitContext so the wiring can be observed. */
-async function activateExtension(vscodeMock, { repos = [], repoForFile, config = {} } = {}) {
+async function activateExtension(vscodeMock, { repos = [], repoForFile, config = {}, onDecorationRebuild } = {}) {
   const contextPath = require.resolve('../src/context');
   const commandsPath = require.resolve('../src/commands');
   const viewPath = require.resolve('../src/views/logView');
@@ -114,7 +114,7 @@ async function activateExtension(vscodeMock, { repos = [], repoForFile, config =
   };
   require.cache[decorationPath] = {
     id: decorationPath, filename: decorationPath, loaded: true,
-    exports: { IdeaFileDecorationProvider: class { constructor() { return { rebuild() {} }; } } },
+    exports: { IdeaFileDecorationProvider: class { constructor() { return { rebuild() { onDecorationRebuild?.(); } }; } } },
   };
   require.cache[statusPath] = {
     id: statusPath, filename: statusPath, loaded: true,
@@ -226,6 +226,70 @@ test('a failing refresh after saving a file does not raise an unhandled rejectio
   }
 });
 
+test('continuous repository changes neither starve nor multiply UI rebuilds', async () => {
+  let rebuilds = 0;
+  const originalSetTimeout = global.setTimeout;
+  const originalClearTimeout = global.clearTimeout;
+  const originalDateNow = Date.now;
+  let now = 0;
+  let nextTimerId = 1;
+  let timers = [];
+  global.setTimeout = (fn, delay) => {
+    const id = nextTimerId;
+    nextTimerId += 1;
+    timers.push({ id, fn, at: now + delay });
+    return id;
+  };
+  global.clearTimeout = (id) => { timers = timers.filter((timer) => timer.id !== id); };
+  Date.now = () => now;
+  const { result, restore } = await activateExtension(buildVscodeMock(), {
+    onDecorationRebuild: () => { rebuilds += 1; },
+  });
+  try {
+    for (now = 0; now <= 3200; now += 1) {
+      if (now % 30 === 0) result.ctx.emit('repoChange', {});
+      const due = timers.filter((timer) => timer.at <= now);
+      timers = timers.filter((timer) => timer.at > now);
+      for (const timer of due) timer.fn();
+    }
+    assert.ok(rebuilds >= 1, 'a continuous event stream does not starve the UI');
+    assert.ok(rebuilds <= 4, `expected at most four rebuilds, got ${rebuilds}`);
+  } finally {
+    global.setTimeout = originalSetTimeout;
+    global.clearTimeout = originalClearTimeout;
+    Date.now = originalDateNow;
+    restore();
+  }
+});
+
+test('the background poll clamps a manually edited concurrency setting to 32', async () => {
+  const intervals = [];
+  const originalSetInterval = global.setInterval;
+  global.setInterval = (fn) => { intervals.push(fn); return { unref() {} }; };
+  let running = 0;
+  let peak = 0;
+  const repos = Array.from({ length: 40 }, (_, index) => ({
+    ...fakeRepo(`/repo-${index}`),
+    refresh: async () => {
+      running += 1;
+      peak = Math.max(peak, running);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      running -= 1;
+    },
+  }));
+  const { restore } = await activateExtension(buildVscodeMock(), {
+    repos,
+    config: { refreshConcurrency: 1000 },
+  });
+  try {
+    await intervals[0]();
+    assert.equal(peak, 32);
+  } finally {
+    global.setInterval = originalSetInterval;
+    restore();
+  }
+});
+
 test('the inline blame cache follows the working copy of the file', async () => {
   const { Repo } = require('../src/git/repo');
   const root = setupRepo();
@@ -243,6 +307,27 @@ test('the inline blame cache follows the working copy of the file', async () => 
       '0'.repeat(40),
       'the edited line is attributed to the working copy, not to the stale cache',
     );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the inline blame cache detects same-size edits with a fixed mtime', async () => {
+  const { Repo } = require('../src/git/repo');
+  const root = setupRepo();
+  try {
+    const repo = new Repo(root);
+    await repo.refresh();
+    const file = path.join(root, 'a.txt');
+    const fixedTime = new Date(Math.floor(Date.now() / 1000) * 1000);
+    fs.writeFileSync(file, 'one\nsix\n');
+    fs.utimesSync(file, fixedTime, fixedTime);
+    await repo.getBlame('a.txt', '', { start: 2, end: 2 });
+
+    fs.writeFileSync(file, 'one\ntwo\n');
+    fs.utimesSync(file, fixedTime, fixedTime);
+    const afterEdit = await repo.getBlame('a.txt', '', { start: 2, end: 2 });
+    assert.notEqual(afterEdit[0].sha, '0'.repeat(40), 'the restored line uses its committed attribution');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -354,4 +439,26 @@ test('a revision that looks like an option is never passed to git', async () => 
   assert.ok(rangeCall, 'the log command was called');
   assert.equal(rangeCall.includes('--all'), false, 'the option like range is dropped');
   assert.equal(rangeCall.includes('main'), true, 'a real branch is still passed');
+});
+
+test('branch filters allow valid Unicode names but still reject option-like revisions', async () => {
+  const cliPath = require.resolve('../src/git/cli');
+  const original = require.cache[cliPath]?.exports || require('../src/git/cli');
+  const calls = [];
+  require.cache[cliPath].exports = {
+    ...original,
+    runGit: async (cwd, args) => { calls.push(args); return { code: 0, stdout: '', stderr: '' }; },
+  };
+  delete require.cache[require.resolve('../src/git/repo')];
+  const { Repo } = require('../src/git/repo');
+  require.cache[cliPath].exports = original;
+  const repo = new Repo(process.cwd());
+
+  for (const branch of ['功能/开发', 'release.v1', 'feat\u00a0x', '--output=/tmp/pwn']) {
+    calls.length = 0;
+    await repo.getLog({ branch, maxCount: 1, graph: false });
+    const logCall = calls.find((args) => args[0] === 'log');
+    assert.ok(logCall, 'the log command was called');
+    assert.equal(logCall.includes(branch), !branch.startsWith('--'), branch);
+  }
 });

@@ -150,7 +150,7 @@ async function activate(extCtx) {
   const pollRepositories = async () => {
     if (!getConfig('autoRefresh', true)) return;
     const changed = [];
-    const limit = Math.max(1, Number(getConfig('refreshConcurrency', 4)) || 4);
+    const limit = Math.min(32, Math.max(1, Number(getConfig('refreshConcurrency', 4)) || 4));
     await mapWithPool(ctx.repos, async (repo) => {
       try {
         const refsMoved = refsChanged(repo);

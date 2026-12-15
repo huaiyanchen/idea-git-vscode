@@ -31,9 +31,8 @@ function isSafeRevision(value) {
   const text = String(value == null ? '' : value).trim();
   if (!text) return false;
   if (text.startsWith('-')) return false;
-  // Reference names cannot contain whitespace, so such a value is not a
-  // revision at all.
-  return !/\s/.test(text);
+  // Git rejects ASCII whitespace and control characters in reference names.
+  return !/[ \t\n\r\v\f\x00-\x1f\x7f]/.test(text);
 }
 
 /** A revision range built from two safe revisions. */
@@ -568,7 +567,7 @@ class Repo extends EventEmitter {
     const file = path.join(this.root, normalizeRel(relPath));
     try {
       const stat = fs.statSync(file);
-      return `${stat.mtimeMs}:${stat.size}`;
+      return `${stat.mtimeMs}:${stat.size}:${stat.ctimeMs}`;
     } catch {
       return '-';
     }

@@ -239,7 +239,7 @@ class GitContext extends EventEmitter {
   }
 
   async refreshAll(opts) {
-    const limit = Math.max(1, Number(getConfig('refreshConcurrency', DEFAULT_REFRESH_CONCURRENCY)) || DEFAULT_REFRESH_CONCURRENCY);
+    const limit = Math.min(32, Math.max(1, Number(getConfig('refreshConcurrency', DEFAULT_REFRESH_CONCURRENCY)) || DEFAULT_REFRESH_CONCURRENCY));
     await mapWithPool(this.repos, (repo) => repo.refresh(opts).catch(() => {}), limit);
   }
 
