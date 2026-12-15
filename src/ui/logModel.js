@@ -34,7 +34,17 @@ function aggregateRefs(repos, isFavorite) {
       filterVal: `${repo.root}::${item.name}`,
       favorite: isFavorite(repo.root, item.name),
     });
-    local.push({ ...decorate({ name: repo.state.branch || 'HEAD', isCurrent: true }, 'head'), filterVal: `${repo.root}::__CURRENT__` });
+    const currentLocal = (repo.state.refs.local || []).find((r) => r.name === repo.state.branch);
+    local.push({
+      ...decorate({
+        name: repo.state.branch || 'HEAD',
+        isCurrent: true,
+        ahead: Number(repo.state.ahead) || 0,
+        behind: Number(repo.state.behind) || 0,
+        gone: Boolean(currentLocal && currentLocal.gone),
+      }, 'head'),
+      filterVal: `${repo.root}::__CURRENT__`,
+    });
     for (const ref of repo.state.refs.local || []) {
       const item = decorate(ref, 'local');
       local.push(item);

@@ -43,6 +43,7 @@ const LOG_CLIENT_JS = String.raw`
   const filesEl = doc.getElementById('cfiles');
   const detailsEl = doc.getElementById('cdetails');
   const popoverEl = doc.getElementById('logPopover');
+  const renderedIds = new Set();
 
   function closePop() { if (popoverEl) { popoverEl.style.display = 'none'; popoverEl.innerHTML = ''; } }
 
@@ -162,16 +163,21 @@ const LOG_CLIENT_JS = String.raw`
 
   function renderCommits(append) {
     if (!listEl) return;
-    if (!append) listEl.innerHTML = '';
+    if (!append) {
+      listEl.innerHTML = '';
+      renderedIds.clear();
+    }
     if (!state.commits.length) {
       if (!append) listEl.innerHTML = '<div class="empty">' + t('logNoCommits', 'No matching commits') + '</div>';
       return;
     }
     for (const c of state.commits) {
-      if (append && listEl.querySelector('[data-id="' + c.repoRoot + '::' + c.sha + '"]')) continue;
+      const id = c.repoRoot + '::' + c.sha;
+      if (renderedIds.has(id)) continue;
+      renderedIds.add(id);
       const row = doc.createElement('div');
-      row.className = 'crow' + (c.isMerge ? ' merge' : '') + (state.selectedShas.includes(c.repoRoot + '::' + c.sha) ? ' sel' : '');
-      row.dataset.id = c.repoRoot + '::' + c.sha;
+      row.className = 'crow' + (c.isMerge ? ' merge' : '') + (state.selectedShas.includes(id) ? ' sel' : '');
+      row.dataset.id = id;
       row.innerHTML = '<span class="gcol">' + (c.svg || '') + '</span><span class="csubj"></span><span class="crefs"></span><span class="cauth"></span><span class="cdate"></span>';
       row.querySelector('.csubj').textContent = c.subject;
       row.querySelector('.cauth').textContent = c.authorName + (c.differentCommitter ? '*' : '');
@@ -472,7 +478,7 @@ class LogSession {
       return;
     }
     if (msg.type === 'loadMore') {
-      if (!this.hasMoreBuffer) {
+      if (this.hasMoreBuffer) {
         this.count += 200;
         await this.push(true);
       }

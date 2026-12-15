@@ -1024,12 +1024,23 @@ function registerAllCommands(extCtx, services) {
   reg('ideaGit.stashPush', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
-    const f = resolveActiveFile(arg);
+    // Only an explicit file target (right-click / tree view) limits the stash;
+    // the command palette always stashes the whole working tree.
+    const isUri = Boolean(vscode.Uri) && arg instanceof vscode.Uri;
+    const f = (arg && (isUri || (arg.repoRoot && arg.relPath))) ? resolveActiveFile(arg) : null;
     const msg = await vscode.window.showInputBox({ prompt: 'Stash Changes (Git Stash) — 输入描述（可选）' });
     if (msg === undefined) return;
     await actions.stashPush(repo, msg, f ? [f.relPath] : []);
   });
-  reg('ideaGit.stashFromBranch', (arg) => vscode.commands.executeCommand('ideaGit.stashPush', arg));
+  reg('ideaGit.stashFromBranch', async (arg) => {
+    const repo = await pickRepo(arg?.branch?.repoRoot ? { repoRoot: arg.branch.repoRoot } : arg);
+    if (!repo) return;
+    const msg = await vscode.window.showInputBox({ prompt: 'Stash Changes (Git Stash) — 输入描述（可选）' });
+    if (msg === undefined) return;
+    // A branch belongs to a repository, so the whole working tree of that
+    // repository is stashed instead of the file currently open in the editor.
+    await actions.stashPush(repo, msg, []);
+  });
   reg('ideaGit.stashApply', async (arg) => {
     if (arg?.repo && arg?.stash) await actions.stashApply(arg.repo, arg.stash.ref, false);
   });
@@ -1050,6 +1061,9 @@ function registerAllCommands(extCtx, services) {
   reg('ideaGit.unshelvePick', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
+    const separator = (label) => (vscode.QuickPickItemKind
+      ? { label, kind: vscode.QuickPickItemKind.Separator }
+      : { label, description: '────────', isSeparator: true });
     const shelfItems = shelfStore.readEntries(repo).map((entry) => ({
       label: `$(archive) ${entry.name}`,
       description: `Shelf · ${new Date(entry.createdAt).toISOString().slice(0, 10)}`,
@@ -1062,13 +1076,18 @@ function registerAllCommands(extCtx, services) {
       kind: 'stash',
       stash: s,
     }));
-    const items = [...shelfItems, ...stashItems];
+    const items = shelfItems.length
+      ? [separator('Shelf（补丁搁置）'), ...shelfItems]
+      : [];
+    if (stashItems.length) items.push(separator('Git Stash（标准暂存）'), ...stashItems);
     if (!items.length) {
       vscode.window.showInformationMessage('Shelf 与 Stash 均为空。');
       return;
     }
     const pick = await vscode.window.showQuickPick(items, { placeHolder: '选择要恢复的条目（Shelf = 补丁搁置，Stash = Git 标准暂存）' });
     if (!pick) return;
+    const isSeparator = vscode.QuickPickItemKind ? pick.kind === vscode.QuickPickItemKind.Separator : false;
+    if (pick.isSeparator || isSeparator) return;
     const mode = await vscode.window.showQuickPick(['Unshelve（保留条目）', 'Unshelve 并移除条目'], { placeHolder: pick.label });
     if (!mode) return;
     const remove = mode.includes('移除');
@@ -1091,7 +1110,8 @@ function registerAllCommands(extCtx, services) {
   reg('ideaGit.shelfDiffFile', async (arg) => {
     if (!arg?.repo || !arg?.entry || !arg?.file) return;
     const patch = fs.readFileSync(path.join(shelfStore.shelfDir(arg.repo), arg.entry.patchName), 'utf8');
-    const doc = await vscode.workspace.openTextDocument({ content: patch, language: 'diff' });
+    const filtered = shelfStore.filterPatchByFile(patch, arg.file.path);
+    const doc = await vscode.workspace.openTextDocument({ content: filtered || patch, language: 'diff' });
     await vscode.window.showTextDocument(doc, { preview: true });
   });
 

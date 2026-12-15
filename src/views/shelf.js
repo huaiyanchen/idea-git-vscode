@@ -23,7 +23,10 @@ class ShelfTreeProvider {
     if (!this.ctx.repos.length) return [];
 
     if (!element) {
-      if (this.ctx.repos.length === 1) return this._shelfItems(this.ctx.repos[0]);
+      if (this.ctx.repos.length === 1) {
+        const repo = this.ctx.repos[0];
+        return [...this._shelfItems(repo), this._stashGroup(repo)];
+      }
       return this.ctx.repos.map((repo) => {
         const count = shelfStore.readEntries(repo).length;
         const item = new vscode.TreeItem(`${repo.name} (${count})`, vscode.TreeItemCollapsibleState.Expanded);
@@ -35,11 +38,7 @@ class ShelfTreeProvider {
     }
 
     if (element.kind === 'repo') {
-      const stashes = new vscode.TreeItem('Git Stashes (git stash)', vscode.TreeItemCollapsibleState.Collapsed);
-      stashes.kind = 'stashes';
-      stashes.repo = element.repo;
-      stashes.iconPath = new vscode.ThemeIcon('git-stash');
-      return [...this._shelfItems(element.repo), stashes];
+      return [...this._shelfItems(element.repo), this._stashGroup(element.repo)];
     }
 
     if (element.kind === 'stashes') {
@@ -108,6 +107,14 @@ class ShelfTreeProvider {
       item.entry = entry;
       return item;
     });
+  }
+
+  _stashGroup(repo) {
+    const stashes = new vscode.TreeItem('Git Stashes (git stash)', vscode.TreeItemCollapsibleState.Collapsed);
+    stashes.kind = 'stashes';
+    stashes.repo = repo;
+    stashes.iconPath = new vscode.ThemeIcon('git-stash');
+    return stashes;
   }
 }
 

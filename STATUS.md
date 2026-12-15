@@ -45,7 +45,7 @@
 - P1 完成：Commit/Shelf 双 Tab、`.git/idea-shelf/` 补丁存储、节点上下文菜单、键盘与预览 Diff、Popover 防溢出、原生诊断检查。
 - P2 完成：Compare with Current / Compare Versions 专用视图与 Swap Branches、单文件 Revert Selected Changes、Blame Age/Author Heatmap 与 -w/-M/-C、原生 Merge Editor 与逐文件 Yours/Theirs。
 - Log 回归：恢复历史编辑、Squash/Rebase、Reset、文件 Cherry-Pick/Get/History、复制路径、详情双时间与键盘导航。
-- `test/workbench.test.js`、`test/review.test.js`、`test/p2.test.js`、`test/blame.test.js` 覆盖清单、双语键集一致性（含运行时 `src/i18n.js` 词典）、命令注册集合、多仓模型、目录树、提交图、对比模型与面板渲染、Shelf 存储、选区历史解析、Blame 参数与热力分档、冲突合并流程；当前共 43 项。
+- `test/workbench.test.js`、`test/review.test.js`、`test/p2.test.js`、`test/blame.test.js`、`test/round4.test.js` 覆盖清单、双语键集一致性（含运行时 `src/i18n.js` 词典取值）、命令注册集合、多仓模型、目录树、提交图、对比模型与面板渲染、Shelf 存储、选区历史解析、Blame 参数与热力分档、冲突合并流程、日志分页（loadMore/hasMore）与删除态搁置；当前共 48 项。
 
 ## 5. 复核修复记录（第二轮）
 

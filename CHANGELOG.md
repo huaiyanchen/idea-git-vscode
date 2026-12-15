@@ -24,3 +24,7 @@
 - Behavior change: `ideaGit.blameIgnoreWhitespace` now controls only `-w`; `-M` (moved lines) and `-C` (copied lines) are controlled by the new `ideaGit.blameDetectMoves` and `ideaGit.blameDetectCopies` settings.
 - Blame heat maps are quantized to a fixed number of buckets and author colours are stable across files.
 - The compare view is fully localized, uses the aggregated file tree and keeps its title in sync when swapping refs.
+- Fix Log pagination (the "Load More" request was rejected while more commits existed), render appended rows incrementally and keep the HEAD branch ahead/behind badges.
+- Fix the bilingual dictionary: English and Chinese values no longer overwrite each other in `src/i18n.js`.
+- Keep deleted files deleted when shelving them (they are no longer restored from `HEAD`), support repositories without `HEAD` and filter the Shelf file diff down to the requested file.
+- Show the `git stash` group in single-repository workspaces, split Shelf and Stash in the Unshelve picker, stash whole repositories from the branch action and save formatted documents before committing.

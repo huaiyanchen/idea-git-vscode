@@ -1166,6 +1166,12 @@ class CommitPanelProvider {
         if (this._opts.organizeImports) {
           await vscode.commands.executeCommand('editor.action.organizeImports.batch', { uris: targets });
         }
+        // Formatting works on the in-memory documents; persist them so the
+        // commit contains the formatted text instead of the stale buffer.
+        const docs = await Promise.all(targets.map((uri) => vscode.workspace.openTextDocument(uri).catch(() => null)));
+        for (const doc of docs) {
+          if (doc && doc.isDirty) await doc.save();
+        }
       }
       if (this._opts.stagingArea) {
         const r = this.ctx.activeRepo || this.ctx.repos[0];
