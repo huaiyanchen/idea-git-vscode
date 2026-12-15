@@ -9,7 +9,10 @@ const pkg = require('../package.json');
 const Module = require('module');const load=Module._load;Module._load=function(r,p,m){return r==='vscode'?{}:load.call(this,r,p,m)};
 const { buildCompareModel } = require('../src/ui/compareView');
 const actions = require('../src/git/actions');
-const { Repo } = require('../src/git/repo');Module._load=load;
+const { Repo } = require('../src/git/repo');
+const { LOG_CLIENT_JS } = require('../src/ui/logPanel');
+const { COMMIT_CLIENT_JS } = require('../src/views/commitPanel');
+Module._load=load;
 
 function git(root, ...args) { return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim(); }
 function setup() {
@@ -53,9 +56,9 @@ test('revert selected changes affects only the chosen file', async (t) => {
 });
 
 test('Log and Commit webview clients parse as JavaScript', () => {
-  for (const [file, key] of [['../src/ui/logPanel.js', 'LOG_CLIENT_JS'], ['../src/views/commitPanel.js', 'COMMIT_CLIENT_JS']]) {
-    const source = fs.readFileSync(require.resolve(file), 'utf8');
-    const match = source.match(new RegExp('const ' + key + ' = (?:String\\.raw)?`([\\s\\S]*?)`;\\r?\\n'));
-    assert.ok(match); assert.doesNotThrow(() => new Function(match[1]));
+  const vm = require('vm');
+  for (const source of [LOG_CLIENT_JS, COMMIT_CLIENT_JS]) {
+    assert.ok(source && source.length > 100, 'the client script must not be empty');
+    assert.doesNotThrow(() => new vm.Script(`(${source})();`), 'the webview client must be valid JavaScript');
   }
 });

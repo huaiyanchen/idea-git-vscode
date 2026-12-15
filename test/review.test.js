@@ -8,8 +8,26 @@ const { execFileSync } = require('child_process');
 
 const Module = require('module');
 const originalLoad = Module._load;
+const executedCommands = [];
+const vscodeMock = {
+  env: { language: 'en' },
+  workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) },
+  window: {
+    showErrorMessage: () => undefined,
+    showInformationMessage: () => undefined,
+    showInputBox: async () => undefined,
+    showQuickPick: async () => undefined,
+  },
+  commands: {
+    executeCommand: async (...args) => {
+      executedCommands.push(args);
+      return undefined;
+    },
+  },
+  Uri: { file: (fsPath) => ({ fsPath, scheme: 'file', path: fsPath }) },
+};
 Module._load = function (request, parent, isMain) {
-  if (request === 'vscode') return {};
+  if (request === 'vscode') return vscodeMock;
   return originalLoad.call(this, request, parent, isMain);
 };
 const pkg = require('../package.json');
@@ -20,6 +38,7 @@ const { buildCompareModel } = require('../src/ui/compareView');
 const shelfStore = require('../src/git/shelf');
 const { Repo } = require('../src/git/repo');
 const actions = require('../src/git/actions');
+const { LogSession, renderLogHtml, LOG_CLIENT_JS } = require('../src/ui/logPanel');
 Module._load = originalLoad;
 
 function git(root, ...args) {
@@ -189,21 +208,36 @@ test('revert selected changes only touches the chosen file', async (t) => {
   assert.ok(fs.readFileSync(path.join(root, 'b.txt'), 'utf8').includes('changed'));
 });
 
-test('log panel html has no stray template marker and acquires the API once', () => {
-  const source = fs.readFileSync(require.resolve('../src/ui/logPanel'), 'utf8');
-  const html = source.slice(source.indexOf('function renderLogHtml'));
-  assert.ok(!/^\+  <\/script>/m.test(html), 'stray + inside the inline script template');
-  const apiCalls = (source.match(/acquireVsCodeApi\(\)/g) || []).length;
-  assert.equal(apiCalls, 1, 'acquireVsCodeApi must be called exactly once');
-  assert.ok(source.includes('window.__ideaGitApi'), 'second script must reuse the first api instance');
+test('the log panel html renders one API call and a parsable client script', () => {
+  const vm = require('vm');
+  const html = renderLogHtml('nonce-test');
+  assert.ok(!/^\+  <\/script>/m.test(html), 'the inline script must not contain a stray template marker');
+  const apiCalls = (html.match(/acquireVsCodeApi\(\)/g) || []).length;
+  assert.equal(apiCalls, 1, 'the webview must acquire the VS Code API exactly once');
+  assert.doesNotThrow(() => new vm.Script(`(${LOG_CLIENT_JS})();`), 'the log client script must be valid JavaScript');
 });
 
-test('log session guards against stale responses and reports hasMore', () => {
-  const source = fs.readFileSync(require.resolve('../src/ui/logPanel'), 'utf8');
-  assert.ok(source.includes('this.pushSeq'), 'push must use a request sequence guard');
-  assert.ok(source.includes('seq !== this.pushSeq'));
-  assert.ok(source.includes('hasMore'), 'push must report hasMore');
-  assert.ok(source.includes('previousCount'), 'loadMore must append instead of replacing');
+test('the log session ignores stale responses and reports hasMore', async () => {
+  const pending = [];
+  const repo = {
+    root: '/fake/repo',
+    name: 'repo',
+    state: { branch: 'main', headOid: 'a'.repeat(40), ahead: 0, behind: 0, refs: { local: [], remote: [], tags: [] } },
+    getLog: () => new Promise((resolve) => pending.push(resolve)),
+  };
+  const messages = [];
+  const session = new LogSession({ isFavoriteBranch: () => false, _loadState: () => ({}) }, { postMessage: (m) => messages.push(m) }, [repo], { branch: '__ALL__' });
+  const first = session.push();
+  const second = session.push();
+  assert.equal(pending.length, 2);
+  const commit = (sha) => ({ sha, subject: sha, authorName: 'T', authorDate: '2024-01-01T00:00:00Z', commitDate: '2024-01-01T00:00:00Z', parents: [], refs: [] });
+  pending[1]([commit('b'.repeat(40))]);
+  await second;
+  pending[0]([commit('a'.repeat(40))]);
+  await first;
+  assert.equal(messages.length, 1, 'the stale response must not overwrite the newer one');
+  assert.equal(messages[0].commits[0].sha, 'b'.repeat(40));
+  assert.equal(typeof messages[0].hasMore, 'boolean', 'the data message carries the hasMore flag');
 });
 
 test('the runtime i18n dictionaries expose the same keys in both locales', () => {
@@ -213,18 +247,60 @@ test('the runtime i18n dictionaries expose the same keys in both locales', () =>
   assert.deepEqual(enKeys, zhKeys);
 });
 
-test('log panel handles every file level message it can send', () => {
-  const source = fs.readFileSync(require.resolve('../src/ui/logPanel'), 'utf8');
-  for (const type of ['diffCommitFile', 'revertSelectedChanges', 'cherryPickFile', 'getFileFromRev', 'fileHistory', 'copyPaths']) {
-    assert.ok(source.includes(`type === '${type}'`) || source.includes(`'${type}'`), `missing handler for ${type}`);
+test('the log panel routes every file level message to a command', async () => {
+  const repo = {
+    root: '/fake/repo',
+    name: 'repo',
+    state: { branch: 'main', headOid: 'a'.repeat(40), ahead: 0, behind: 0, refs: { local: [], remote: [], tags: [] } },
+    getLog: async () => [],
+    getCommitFiles: async () => [{ path: 'a.txt', status: 'M' }],
+    getCommitBody: async () => 'message',
+    getBranchesContaining: async () => ['main'],
+    getAuthors: async () => [],
+  };
+  const session = new LogSession({ isFavoriteBranch: () => false, _loadState: () => ({}) }, { postMessage: () => undefined }, [repo], { branch: '__ALL__' });
+  executedCommands.length = 0;
+  const file = { path: 'a.txt', status: 'M' };
+  await session.handle({ type: 'diffCommitFile', repoRoot: repo.root, sha: 'a'.repeat(40), file });
+  await session.handle({ type: 'revertSelectedChanges', repoRoot: repo.root, sha: 'a'.repeat(40), file });
+  await session.handle({ type: 'cherryPickFile', repoRoot: repo.root, sha: 'a'.repeat(40), file });
+  await session.handle({ type: 'getFileFromRev', repoRoot: repo.root, sha: 'a'.repeat(40), file });
+  await session.handle({ type: 'fileHistory', repoRoot: repo.root, sha: 'a'.repeat(40), file });
+  const commands = executedCommands.map((args) => args[0]);
+  for (const expected of ['ideaGit.diffCommitFile', 'ideaGit.revertSelectedChanges', 'ideaGit.commitCherryPickFiles', 'ideaGit.branchGetFile', 'ideaGit.fileHistory']) {
+    assert.ok(commands.includes(expected), `missing command execution: ${expected}`);
   }
 });
 
-test('commit details render author time, committer and branch summary', () => {
-  const source = fs.readFileSync(require.resolve('../src/ui/logPanel'), 'utf8');
-  assert.ok(source.includes('detail.authorDateStr'), 'author time must be rendered');
-  assert.ok(source.includes('detail.differentCommitter'), 'different committer must be rendered');
-  assert.ok(source.includes('detail.committerName'));
-  assert.ok(source.includes('detail.branches'));
-  assert.ok(source.includes('state.activeDetails = msg.detail'));
+test('the commit details contain author time, committer, branches and the file tree', async () => {
+  const repo = {
+    root: '/fake/repo',
+    name: 'repo',
+    state: { branch: 'main', headOid: 'a'.repeat(40), ahead: 0, behind: 0, refs: { local: [], remote: [], tags: [] } },
+    getCommitFiles: async () => [{ path: 'src/a.txt', status: 'M' }],
+    getCommitBody: async () => 'the body',
+    getBranchesContaining: async () => ['main', 'feature'],
+    getLog: async () => [{
+      sha: 'a'.repeat(40),
+      subject: 'subject',
+      authorName: 'Author',
+      committerName: 'Committer',
+      authorDate: '2024-01-01T00:00:00Z',
+      commitDate: '2024-01-02T00:00:00Z',
+      differentCommitter: true,
+      parents: [],
+      refs: [],
+    }],
+  };
+  const messages = [];
+  const session = new LogSession({ isFavoriteBranch: () => false, _loadState: () => ({}) }, { postMessage: (m) => messages.push(m) }, [repo], { branch: '__ALL__' });
+  await session.handle({ type: 'selectCommit', repoRoot: repo.root, sha: 'a'.repeat(40) });
+  const details = messages.find((m) => m.type === 'details');
+  assert.ok(details, 'a details message is sent');
+  assert.ok(details.detail.authorDateStr, 'the author time is part of the details');
+  assert.equal(details.detail.differentCommitter, true);
+  assert.equal(details.detail.committerName, 'Committer');
+  assert.deepEqual(details.detail.branches, ['main', 'feature']);
+  assert.ok(details.detail.fileTree, 'the file tree is part of the details');
+  assert.equal(details.detail.fileTree.children.length, 1);
 });

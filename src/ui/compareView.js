@@ -22,7 +22,7 @@ async function buildCompareModel(repo, leftRef, rightRef) {
 
 function renderCompareHtml(nonce, model, messages) {
   const serialize = (value) => JSON.stringify(value).replace(/</g, '\\u003c');
-  const payload = serialize({ ...model, fileTree: undefined });
+  const payload = serialize(model);
   return `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'"><style>body{font:12px var(--vscode-font-family);color:var(--vscode-foreground)}button{background:var(--vscode-button-background);color:var(--vscode-button-foreground);border:0;padding:5px 12px;margin:8px;cursor:pointer}.wrap{display:grid;grid-template-columns:1fr 1fr 1fr;height:calc(100vh - 42px)}section{overflow:auto;border-right:1px solid var(--vscode-panel-border);padding:8px}.commit,.file{padding:5px;cursor:pointer}.commit:hover,.file:hover{background:var(--vscode-list-hoverBackground)}.meta{color:var(--vscode-descriptionForeground);font-size:11px}.dir{padding:4px;color:var(--vscode-descriptionForeground)}h2{font-size:13px}</style></head><body><button id="swap"></button><span id="refs"></span><div class="wrap"><section id="left"></section><section id="right"></section><section id="files"></section></div><script nonce="${nonce}">
   const vscode=acquireVsCodeApi();const model=${payload};const msg=${serialize(messages)};
   function text(tag,content,cls){const e=document.createElement(tag);e.textContent=content;if(cls)e.className=cls;return e}

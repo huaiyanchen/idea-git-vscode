@@ -35,24 +35,31 @@ async function listChanges(repo, paths = []) {
   const head = await runGit(repo.root, ['rev-parse', '--verify', 'HEAD'], { allowNonZero: true });
   const base = head.code === 0 && head.stdout.trim() ? 'HEAD' : EMPTY_TREE_SHA;
   const [tracked, untracked, stagedNew] = await Promise.all([
-    runGit(repo.root, ['diff', '--name-status', base, ...scope], { allowNonZero: true }),
+    runGit(repo.root, ['diff', '--name-status', '--find-renames', base, ...scope], { allowNonZero: true }),
     runGit(repo.root, ['ls-files', '--others', '--exclude-standard', ...scope], { allowNonZero: true }),
     runGit(repo.root, ['diff', '--cached', '--name-status', '--diff-filter=A', base, ...scope], { allowNonZero: true }),
   ]);
   const modified = tracked.stdout.split(/\r?\n/).filter(Boolean).map((line) => {
-    const [status, ...rest] = line.split('\t');
-    return { status: status[0], path: rest[rest.length - 1] };
+    const parts = line.split('\t');
+    const status = parts[0][0];
+    const paths = parts.slice(1);
+    if (status === 'R' || status === 'C') {
+      return { status, path: paths[1] || paths[0], oldPath: paths[0] };
+    }
+    return { status, path: paths[paths.length - 1] };
   });
   const untrackedFiles = untracked.stdout.split(/\r?\n/).filter(Boolean);
   const addedFiles = stagedNew.stdout.split(/\r?\n/).filter(Boolean).map((line) => line.split('\t').pop());
   const deleted = modified.filter((f) => f.status === 'D');
-  const changed = modified.filter((f) => f.status !== 'D');
+  const renamed = modified.filter((f) => f.status === 'R' || f.status === 'C');
+  const changed = modified.filter((f) => f.status !== 'D' && f.status !== 'R' && f.status !== 'C');
   const addedFromDiff = modified.filter((f) => f.status === 'A').map((f) => f.path);
   const stagedNewFiles = [...new Set([...addedFromDiff, ...addedFiles])];
   return {
     modified,
     changed,
     deleted,
+    renamed,
     untracked: untrackedFiles,
     stagedNew: stagedNewFiles,
   };
@@ -116,9 +123,20 @@ async function shelve(repo, name, paths = [], remove = true, options = {}) {
 
   if (remove) {
     const stagedNew = changes.stagedNew;
-    const modifiedTracked = changes.changed.filter((f) => f.status !== 'A').map((f) => f.path);
-    if (modifiedTracked.length) {
-      await runGit(repo.root, ['checkout', 'HEAD', '--', ...modifiedTracked], { allowNonZero: true });
+    // Every path is restored on its own: `git checkout` is atomic, so a
+    // single path that does not exist in HEAD would cancel the whole command.
+    for (const change of changes.changed) {
+      if (change.status === 'A') continue;
+      await runGit(repo.root, ['checkout', 'HEAD', '--', change.path], { allowNonZero: true });
+    }
+    // Renames and copies are restored by putting the original path back and
+    // dropping the new path from the index and the work tree.
+    for (const change of changes.renamed) {
+      if (change.oldPath) {
+        await runGit(repo.root, ['checkout', 'HEAD', '--', change.oldPath], { allowNonZero: true });
+      }
+      await runGit(repo.root, ['rm', '-f', '--quiet', '--', change.path], { allowNonZero: true });
+      fs.rmSync(path.join(repo.root, change.path), { force: true });
     }
     // Deleted files must stay deleted: restoring them would silently undo the
     // user's deletion, so the work tree keeps the file missing.
@@ -144,25 +162,24 @@ async function unshelve(repo, id, remove = false) {
   const patchPath = path.join(shelfDir(repo), entry.patchName);
   let patch = '';
   try { patch = fs.readFileSync(patchPath, 'utf8'); } catch { patch = ''; }
-  // A deleted file is already missing from the work tree, so its patch block
-  // is already applied; applying it again would fail.
-  const applicable = splitPatchBlocks(patch).filter((block) => {
-    if (!block.deleted) return true;
-    return fs.existsSync(path.join(repo.root, block.path));
-  }).map((block) => block.text).join('');
-  if (!applicable.trim()) {
-    if (remove) drop(repo, id);
-    await repo.refresh({ skipRefs: true, skipStashes: true });
-    return;
+  const failures = [];
+  for (const block of splitPatchBlocks(patch)) {
+    if (!block.text.trim()) continue;
+    // A `deleted file mode` block records a deletion, so restoring the file
+    // means applying that block in reverse.
+    const args = block.deleted
+      ? ['apply', '--reverse', '--whitespace=nowarn', '-']
+      : ['apply', '--3way', '--whitespace=nowarn', '-'];
+    let applied = await runGit(repo.root, args, { stdin: block.text, allowNonZero: true });
+    if (applied.code !== 0 && !block.deleted) {
+      applied = await runGit(repo.root, ['apply', '--whitespace=nowarn', '-'], { stdin: block.text, allowNonZero: true });
+    }
+    if (applied.code !== 0) {
+      failures.push(`${block.path || '?'}: ${(applied.stderr || applied.stdout || '').trim()}`);
+    }
   }
-  // `--3way` needs the path to be present in the index; fall back to a plain
-  // apply so patches for deleted or newly added files can be restored.
-  let applied = await runGit(repo.root, ['apply', '--3way', '--whitespace=nowarn', '-'], { stdin: applicable, allowNonZero: true });
-  if (applied.code !== 0) {
-    applied = await runGit(repo.root, ['apply', '--whitespace=nowarn', '-'], { stdin: applicable, allowNonZero: true });
-  }
-  if (applied.code !== 0) {
-    throw new Error(`无法应用搁置补丁 ${entry.name || entry.id}：${(applied.stderr || applied.stdout || '').trim()}`);
+  if (failures.length) {
+    throw new Error(`无法应用搁置补丁 ${entry.name || entry.id}：${failures.join('; ')}`);
   }
   if (remove) drop(repo, id);
   await repo.refresh({ skipRefs: true, skipStashes: true });
@@ -174,16 +191,47 @@ function splitPatchBlocks(patch) {
   for (const line of String(patch || '').split(/(?<=\n)/)) {
     if (line.startsWith('diff --git ')) {
       if (current) blocks.push(current);
-      const match = line.match(/^diff --git a\/(.+?) b\/(.+)$/);
-      current = { path: match ? match[2] : '', text: line, deleted: false };
+      current = { path: parseDiffHeaderPath(line), text: line, deleted: false };
       continue;
     }
     if (!current) continue;
     current.text += line;
     if (line.startsWith('deleted file mode')) current.deleted = true;
+    if (line.startsWith('+++ ')) current.path = parseFilePath(line) || current.path;
+    else if (line.startsWith('--- ') && !current.path) current.path = parseFilePath(line);
   }
   if (current) blocks.push(current);
   return blocks;
+}
+
+/**
+ * Extract the affected path from a diff header line.
+ * Paths with spaces are ambiguous in the `diff --git a/x b/x` header, so the
+ * `--- a/x` / `+++ b/x` lines are preferred when they are available.
+ */
+function parseDiffHeaderPath(line) {
+  const text = String(line || '').replace(/\r?\n$/, '');
+  if (text.startsWith('diff --git ')) {
+    const rest = text.slice('diff --git '.length);
+    const idx = rest.lastIndexOf(' b/');
+    if (idx > 0) return rest.slice(idx + 3);
+    return '';
+  }
+  return parseFilePath(text);
+}
+
+function parseFilePath(line) {
+  const text = String(line || '').replace(/\r?\n$/, '');
+  const plus = text.match(/^\+\+\+ (?:b\/)?(.+)$/);
+  if (plus && plus[1] !== '/dev/null') return cleanPath(plus[1]);
+  const minus = text.match(/^--- (?:a\/)?(.+)$/);
+  if (minus && minus[1] !== '/dev/null') return cleanPath(minus[1]);
+  return '';
+}
+
+/** Git appends a tab (and an optional timestamp) to the --- / +++ lines. */
+function cleanPath(value) {
+  return String(value).split('\t')[0].trim();
 }
 
 function drop(repo, id) {
@@ -200,18 +248,12 @@ async function files(repo, id) {
   let patch = '';
   try { patch = fs.readFileSync(patchFile, 'utf8'); } catch { return []; }
   const out = [];
-  let current = null;
-  for (const line of patch.split(/\r?\n/)) {
-    if (line.startsWith('diff --git ')) {
-      const match = line.match(/^diff --git a\/(.+?) b\/(.+)$/);
-      current = match ? { path: match[2], status: 'M' } : null;
-      if (current) out.push(current);
-      continue;
-    }
-    if (!current) continue;
-    if (line.startsWith('new file mode')) current.status = 'A';
-    else if (line.startsWith('deleted file mode')) current.status = 'D';
-    else if (line.startsWith('rename from ')) current.status = 'R';
+  for (const block of splitPatchBlocks(patch)) {
+    const entry = { path: block.path, status: 'M' };
+    if (/^new file mode/m.test(block.text)) entry.status = 'A';
+    else if (/^deleted file mode/m.test(block.text)) entry.status = 'D';
+    else if (/^rename from /m.test(block.text)) entry.status = 'R';
+    out.push(entry);
   }
   return out;
 }
@@ -223,15 +265,10 @@ async function files(repo, id) {
 function filterPatchByFile(patch, filePath) {
   if (!filePath) return patch;
   const wanted = String(filePath).replace(/\\/g, '/').replace(/^\.\//, '');
-  const blocks = String(patch || '').split(/(?=^diff --git )/m);
-  const kept = blocks.filter((block) => {
-    if (!block.startsWith('diff --git ')) return false;
-    const match = block.match(/^diff --git a\/(.+?) b\/(.+)$/m);
-    if (!match) return false;
-    const bPath = match[2].replace(/^b\//, '');
-    const aPath = match[1].replace(/^a\//, '');
-    return bPath === wanted || aPath === wanted || bPath === `a/${wanted}` || aPath === `a/${wanted}`;
-  });
+  const kept = splitPatchBlocks(patch).filter((block) => {
+    const path = String(block.path || '').replace(/^b\//, '').replace(/^a\//, '');
+    return path === wanted || path === `a/${wanted}` || path === `b/${wanted}`;
+  }).map((block) => block.text);
   return kept.join('');
 }
 

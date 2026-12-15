@@ -127,10 +127,11 @@ test('shelving a deleted file removes it from the work tree and can be restored 
     assert.equal(fs.existsSync(path.join(root, 'a.txt')), false, 'deleted file must stay deleted');
     const patch = fs.readFileSync(path.join(shelfStore.shelfDir(repo), entry.patchName), 'utf8');
     assert.ok(patch.includes('deleted file mode'), 'the patch must record a deleted file mode');
-    // Unshelving must succeed and keep the shelved deletion state intact:
-    // the user's deletion is never silently undone.
+    // Unshelving restores the shelved state, so the file is back with its
+    // original content.
     await shelfStore.unshelve(repo, entry.id, false);
-    assert.equal(fs.existsSync(path.join(root, 'a.txt')), false, 'the deleted file stays deleted after unshelve');
+    assert.equal(fs.existsSync(path.join(root, 'a.txt')), true, 'the shelved file is restored');
+    assert.equal(fs.readFileSync(path.join(root, 'a.txt'), 'utf8'), 'one\n');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

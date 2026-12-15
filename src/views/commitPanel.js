@@ -41,6 +41,16 @@ function mergeOpts(saved = {}) {
   };
 }
 
+/** Turn an arbitrary shelf name into a safe file name for patch exports. */
+function sanitizeFileName(name) {
+  const cleaned = String(name || 'shelf')
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .replace(/[\r\n\t]/g, '_')
+    .replace(/\s+/g, '_')
+    .replace(/^\.+/, '')
+    .replace(/_+/g, '_');
+  return cleaned || 'shelf';
+}
 function compactDirectoryChains(nodes) {
   return nodes.map((node) => {
     const cloned = {
@@ -449,7 +459,7 @@ const COMMIT_CLIENT_JS = `
       row.appendChild(act);
     }
 
-    row.addEventListener('click', () => selectRow(f.id));
+    row.addEventListener('click', () => { selectRow(f.id); if (state.previewDiff) vscode.postMessage({ type: 'diff', file: f }); });
     row.addEventListener('dblclick', () => {
       selectRow(f.id);
       vscode.postMessage({ type: state.model.options.doubleClickDiff ? 'diff' : 'open', file: f });
@@ -737,7 +747,7 @@ const COMMIT_CLIENT_JS = `
   bindClick('commitPushBtn', () => triggerCommit(true));
   doc.addEventListener('click', () => closePopover());
   bindClick('tabCommit',()=>setTab('commit'));bindClick('tabShelf',()=>setTab('shelf'));
-  function setTab(tab){state.activeTab=tab;doc.getElementById('commitContent').style.display=tab==='commit'?'flex':'none';doc.getElementById('shelfContent').style.display=tab==='shelf'?'flex':'none';doc.getElementById('tabCommit').classList.toggle('active',tab==='commit');doc.getElementById('tabShelf').classList.toggle('active',tab==='shelf');if(tab==='shelf')vscode.postMessage({type:'shelfList'})}
+  function setTab(tab){state.activeTab=tab;doc.getElementById('commitContent').style.display=tab==='commit'?'flex':'none';doc.getElementById('shelfContent').style.display=tab==='shelf'?'flex':'none';doc.getElementById('tabCommit').classList.toggle('active',tab==='commit');doc.getElementById('tabShelf').classList.toggle('active',tab==='shelf');if(tab==='shelf'){vscode.postMessage({type:'shelfList'})}else{render();vscode.postMessage({type:'refresh'})}}
   function renderShelf(entries){const el=doc.getElementById('shelfContent');el.innerHTML='';for(const entry of entries||[]){const row=doc.createElement('div');row.className='shelf-entry';const title=doc.createElement('div');title.textContent=entry.name+' · '+(entry.files||[]).length+' files';row.appendChild(title);for(const f of entry.files||[]){const file=doc.createElement('div');file.className='meta';file.textContent=f.status+' '+f.path;row.appendChild(file)}for(const action of [['Diff','shelfDiff'],['Unshelve','shelfUnshelve'],['Unshelve & Remove','shelfUnshelveRemove'],['Create Patch','shelfCreatePatch'],['Drop','shelfDrop']]){const b=doc.createElement('button');b.className='link-btn';b.textContent=t(action[1],action[0]);b.onclick=()=>vscode.postMessage({type:'shelfAction',action:action[0],id:entry.id,repoRoot:entry.repoRoot});row.appendChild(b)}el.appendChild(row)}}
   if(treeEl)treeEl.tabIndex=0;treeEl&&treeEl.addEventListener('keydown',e=>{const ids=[...VIEW.files.keys()];if(!ids.length)return;if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();state.focusedIndex=Math.max(0,Math.min(ids.length-1,state.focusedIndex+(e.key==='ArrowDown'?1:-1)));selectRow(ids[state.focusedIndex]);if(state.previewDiff)vscode.postMessage({type:'diff',file:VIEW.files.get(ids[state.focusedIndex]).file})}else if(e.key===' '){e.preventDefault();const id=state.selectedId||ids[0];state.checked.has(id)?state.checked.delete(id):state.checked.add(id);paintChecks()}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='d'){e.preventDefault();const rec=VIEW.files.get(state.selectedId);if(rec)vscode.postMessage({type:'diff',file:rec.file})}else if(e.key==='F4'){const rec=VIEW.files.get(state.selectedId);if(rec)vscode.postMessage({type:'open',file:rec.file})}else if((e.ctrlKey||e.metaKey)&&e.altKey&&e.key.toLowerCase()==='z'){e.preventDefault();const rec=VIEW.files.get(state.selectedId);if(rec)vscode.postMessage({type:'rollback',files:[rec.file]})}else if(e.key==='ArrowRight'||e.key==='ArrowLeft'){const wraps=treeEl.querySelectorAll('.node-wrap');for(const w of wraps){if(w.contains(VIEW.files.get(state.selectedId)?.row)){const key=w.querySelector('.nd')?.dataset.key;if(key){state.open.set(key,e.key==='ArrowRight');render()}break}}}});
 
@@ -844,6 +854,7 @@ class CommitPanelProvider {
 
   async focusFilesForCommit(files) {
     if (!this._view) { this._pendingFocusFiles = files; return; }
+    await this.refresh(true);
     const ids = [];
     const model = buildCommitModel(this.ctx.repos, this.ctx.getChangelists(), this._opts);
     for (const file of files) {
@@ -1092,7 +1103,7 @@ class CommitPanelProvider {
       } else if (msg.action === 'Unshelve & Remove') {
         await shelf.unshelve(r, msg.id, true);
       } else if (msg.action === 'Create Patch') {
-        const uri = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(r.root, `${entry.name}.patch`)) });
+        const uri = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(r.root, `${sanitizeFileName(entry.name || entry.id)}.patch`)) });
         if (uri) fs.copyFileSync(path.join(shelf.shelfDir(r), entry.patchName), uri.fsPath);
       } else if (msg.action === 'Drop') {
         shelf.drop(r, msg.id);

@@ -112,12 +112,13 @@ function computeGraph(commits) {
     const parents = commit.parents || [];
     parents.forEach((parent, parentIndex) => {
       const parentKey = `${commit.repoRoot || ''}:${parent}`;
-      const targetLane = parentIndex === 0 ? lane : next.findIndex((x) => !x);
+      const freeLane = next.findIndex((x) => !x);
+      const targetLane = parentIndex === 0 ? lane : (freeLane < 0 ? next.length : freeLane);
       const existing = next.findIndex((x) => x && x.key === parentKey);
       const to = existing >= 0 ? existing : targetLane;
       while (next.length <= to) next.push(null);
       if (existing < 0) next[to] = { key: parentKey, color: (lane + parentIndex) % 8 };
-      const distance = (positions.get(parentKey) || index + 1) - index;
+      const distance = (positions.get(parentKey) ?? index + 1) - index;
       edges.push({ from: lane, to, color: (lane + parentIndex) % 8, bottom: true, long: distance > 20 });
     });
     active = next;

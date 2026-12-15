@@ -28,3 +28,7 @@
 - Fix the bilingual dictionary: English and Chinese values no longer overwrite each other in `src/i18n.js`.
 - Keep deleted files deleted when shelving them (they are no longer restored from `HEAD`), support repositories without `HEAD` and filter the Shelf file diff down to the requested file.
 - Show the `git stash` group in single-repository workspaces, split Shelf and Stash in the Unshelve picker, stash whole repositories from the branch action and save formatted documents before committing.
+- Fix Shelf round trips: deleted files and renames are restored byte for byte, paths with spaces are parsed correctly and repositories without `HEAD` are supported.
+- Fix the Compare view so the changed-file tree reaches the webview, keep merge commit lanes inside the graph bounds and restore the `HEAD (current)` scope entry in the Log branch tree.
+- Only offer `Undo Commit` for the current HEAD commit, refresh the Commit tab when switching back from Shelf and preview the diff on a single click.
+- Keep Blame heat maps per editor and remove the duplicated webview strings from `package.nls.json`.

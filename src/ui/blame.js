@@ -44,7 +44,8 @@ class IdeaBlameController {
     this.annotatedFiles = new Set(); // fsPath set with full-file gutter blame active
     this._lastCaretKey = '';
     this._blameCache = new Map();
-    this.heatDecos = [];
+    this.heatDecos = new WeakMap();
+    this._heatEditors = new Set();
     this.colorMode = getConfig('blameColorMode', 'age'); // `${fsPath}:${rev}` -> entries[]
 
     this.inlineDeco = vscode.window.createTextEditorDecorationType({
@@ -151,8 +152,7 @@ class IdeaBlameController {
   }
 
   applyHeatmap(editor, entries) {
-    for (const deco of this.heatDecos) deco.dispose();
-    this.heatDecos = [];
+    this.clearHeat(editor);
     const mode = getConfig('blameColorMode', this.colorMode || 'age');
     this.colorMode = mode;
     const times = entries.map(e => e.authorTime).filter(Number.isFinite);
@@ -168,7 +168,11 @@ class IdeaBlameController {
     }
     for (const [color, ranges] of buckets) {
       const deco = vscode.window.createTextEditorDecorationType({ isWholeLine: true, backgroundColor: color });
-      this.heatDecos.push(deco); editor.setDecorations(deco, ranges);
+      const decos = this.heatDecos.get(editor) || [];
+      decos.push(deco);
+      this.heatDecos.set(editor, decos);
+      this._heatEditors.add(editor);
+      editor.setDecorations(deco, ranges);
     }
   }
 
@@ -219,13 +223,22 @@ class IdeaBlameController {
   }
 
   clearHeat(editor) {
-    for (const deco of this.heatDecos) deco.dispose();
-    this.heatDecos = [];
-    if (editor) for (const deco of this.heatDecos) editor.setDecorations(deco, []);
+    if (editor) {
+      const decos = this.heatDecos.get(editor) || [];
+      for (const deco of decos) deco.dispose();
+      this.heatDecos.delete(editor);
+      return;
+    }
+    // No editor given: dispose every decoration type we created.
+    for (const editorKey of this._heatEditors || []) {
+      const decos = this.heatDecos.get(editorKey) || [];
+      for (const deco of decos) deco.dispose();
+    }
+    this._heatEditors = [];
   }
 
   dispose() {
-    for (const deco of this.heatDecos) deco.dispose();
+    this.clearHeat();
     this.inlineDeco.dispose();
     this.gutterDeco.dispose();
   }

@@ -93,7 +93,20 @@ const LOG_CLIENT_JS = String.raw`
     if (!branchTreeEl) return;
     branchTreeEl.innerHTML = '';
     const q = doc.getElementById('branchSearch').value.toLowerCase();
-    const scope = [{ name: t('logAllBranches', 'All Branches'), filterVal: '__ALL__', kind: 'scope' }];
+    const serverScope = state.branchGroups.find((g) => g.kind === 'scope');
+    const scope = [{ name: t('logAllBranches', 'All Branches'), filterVal: '__ALL__', kind: 'scope' }].concat(
+      (serverScope ? serverScope.items : []).map((b) => ({
+        name: b.name,
+        filterVal: b.filterVal,
+        kind: 'head',
+        repoRoot: b.repoRoot,
+        repoName: b.repoName,
+        isCurrent: b.isCurrent,
+        ahead: b.ahead,
+        behind: b.behind,
+        gone: b.gone,
+      }))
+    );
     const groups = [{ title: t('logScope', 'Scope'), kind: 'scope', items: scope }].concat(state.branchGroups.filter(g => g.kind !== 'scope'));
     for (const group of groups) {
       const items = group.items.filter(b => !q || b.name.toLowerCase().includes(q) || (b.repoName || '').toLowerCase().includes(q));
@@ -215,14 +228,18 @@ const LOG_CLIENT_JS = String.raw`
   }
 
   function showCommitMenu(c, x, y) {
-    openPop([
+    const items = [
       { label: t('ctxCopySha', 'Copy Revision Number'), onClick: () => commitAction('ideaGit.commitCopySha', c) },
       { label: t('ctxCopyChangedPaths', 'Copy Changed Relative Paths'), onClick: () => vscode.postMessage({ type: 'copyPaths', shas: state.selectedShas }) },
       { sep: true },
       { label: t('ctxCherryPick', 'Cherry-Pick'), onClick: () => commitAction('ideaGit.commitCherryPick', c) },
       { label: t('ctxCherryPickNoCommit', 'Cherry-Pick (No Commit)'), onClick: () => commitAction('ideaGit.commitCherryPickNoCommit', c) },
       { label: t('ctxRevert', 'Revert Commit'), onClick: () => commitAction('ideaGit.commitRevert', c) },
-      { label: t('ctxUndoCommit', 'Undo Commit'), onClick: () => commitAction('ideaGit.commitUndo', c) },
+    ];
+    if (c.isHead) {
+      items.push({ label: t('ctxUndoCommit', 'Undo Commit'), onClick: () => commitAction('ideaGit.commitUndo', c) });
+    }
+    items.push(
       { label: t('ctxReword', 'Edit Commit Message'), onClick: () => commitAction('ideaGit.commitReword', c) },
       { label: t('ctxDropCommit', 'Drop Commit'), onClick: () => commitAction('ideaGit.commitDrop', c) },
       { label: t('ctxSquash', 'Squash Selected Commits'), onClick: () => commitAction('ideaGit.commitSquash', c) },
@@ -236,7 +253,8 @@ const LOG_CLIENT_JS = String.raw`
       { label: t('ctxResetMixed', 'Reset Mixed'), onClick: () => commitAction('ideaGit.commitResetMixed', c) },
       { label: t('ctxResetKeep', 'Reset Keep'), onClick: () => commitAction('ideaGit.commitResetKeep', c) },
       { label: t('ctxResetHard', 'Reset Hard'), onClick: () => commitAction('ideaGit.commitResetHard', c) },
-    ], x, y);
+    );
+    openPop(items, x, y);
   }
 
   function fileAction(type, f) { vscode.postMessage({ type, sha: f.sha, repoRoot: f.repoRoot, file: f }); }
@@ -398,7 +416,7 @@ function renderLogHtml(nonce, compact = false, widths = null) {
 </html>`;
 }
 
-function getPanelWidths(){try{return JSON.parse(process.env.IDEA_GIT_PANEL_WIDTHS||'{}')}catch{return {left:210,right:320}}}
+function getPanelWidths(){try{const raw=(typeof process!=='undefined'&&process.env&&process.env.IDEA_GIT_PANEL_WIDTHS)||'{}';const parsed=JSON.parse(raw);return {left:parsed.left||210,right:parsed.right||320}}catch{return {left:210,right:320}}}
 
 class LogSession {
   constructor(ctx, webview, repos, filter, compact = false, onDispose = null) {
@@ -443,7 +461,12 @@ class LogSession {
     }
     const repos = this.scopedRepos();
     const lists = await Promise.all(repos.map(async repo =>
-      (await repo.getLog(filter)).map(c => ({ ...c, repoRoot: repo.root, repoName: repo.name }))
+      (await repo.getLog(filter)).map(c => ({
+        ...c,
+        repoRoot: repo.root,
+        repoName: repo.name,
+        isHead: repo.state && repo.state.headOid ? repo.state.headOid === c.sha : false,
+      }))
     ));
     if (this.disposed || seq !== this.pushSeq) return;
     const merged = lists.flat().sort((a, b) => new Date(b.commitDate) - new Date(a.commitDate));

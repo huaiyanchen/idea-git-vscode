@@ -929,7 +929,7 @@ function registerAllCommands(extCtx, services) {
     if (!repo) return;
     const ok = await vscode.window.showWarningMessage('Undo Commit 将撤回最近一次提交并将改动保留在当前 Changelist 中，确认继续？', { modal: true }, 'Undo Commit');
     if (ok !== 'Undo Commit') return;
-    const oldMsg = await actions.undoLastCommit(repo);
+    const oldMsg = await actions.undoLastCommit(repo, arg?.sha || 'HEAD');
     commitPanel.focusCommitBox(oldMsg);
     vscode.window.showInformationMessage('已撤回最近提交，原提交说明已恢复到 Commit 输入框。');
   });

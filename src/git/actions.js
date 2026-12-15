@@ -157,14 +157,14 @@ async function commitPartialHunks(repo, relPath, parsedDiff, selectedIndices, me
  * Soft-resets HEAD~1 so all committed changes return to the active changelist,
  * and returns the original commit message so the UI can prefill the Commit box.
  */
-async function undoLastCommit(repo) {
-  const body = await repo.getCommitBody('HEAD');
-  const parentsRes = await runGit(repo.root, ['rev-list', '--parents', '-n', '1', 'HEAD']);
+async function undoLastCommit(repo, sha = 'HEAD') {
+  const body = await repo.getCommitBody(sha);
+  const parentsRes = await runGit(repo.root, ['rev-list', '--parents', '-n', '1', sha]);
   const tokens = parentsRes.stdout.trim().split(/\s+/);
   if (tokens.length < 2) {
     throw new Error('当前提交是初始提交（无父提交），无法执行 Undo Commit');
   }
-  await runGit(repo.root, ['reset', '--soft', 'HEAD~1']);
+  await runGit(repo.root, ['reset', '--soft', `${sha}^`]);
   await repo.refresh();
   return body;
 }
