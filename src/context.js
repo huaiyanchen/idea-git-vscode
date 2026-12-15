@@ -7,10 +7,15 @@ const { execFile } = require('child_process');
 const { promisify } = require('util');
 const { EventEmitter } = require('events');
 const { Repo, resolveGitDir } = require('./git/repo');
+const { mapWithPool } = require('./git/cli');
 const { getConfig, isSameOrChildPath, normalizeRel, normalizePathForComparison } = require('./util');
 
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', 'target', '.venv', 'venv', '__pycache__', '.idea', '.vscode']);
-const MAX_REPOS = 24;
+const SKIP_DIRS = new Set([
+  'node_modules', '.git', 'dist', 'build', 'out', 'target', '.venv', 'venv', '__pycache__',
+  '.idea', '.vscode', '.gradle', 'vendor', 'bin', 'obj', '.next', 'coverage', '.mvn', 'Pods',
+]);
+const DEFAULT_MAX_REPOS = 64;
+const DEFAULT_REFRESH_CONCURRENCY = 4;
 const MAX_MISSING_PROBES = 64;
 const MISSING_PROBE_TTL_MS = 5000;
 const DEFAULT_CL_ID = 'default';
@@ -50,6 +55,12 @@ class GitContext extends EventEmitter {
     }
   }
 
+  /** Maximum number of repositories discovered by the workspace scan. */
+  get maxRepos() {
+    const configured = Number(getConfig('maxRepos', DEFAULT_MAX_REPOS));
+    return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : DEFAULT_MAX_REPOS;
+  }
+
   async discoverRepos(workspaceFolders = []) {
     this._workspaceFolders = workspaceFolders.map((folder) => typeof folder === 'string' ? folder : folder.uri.fsPath);
     const depthLimit = Math.min(3, Math.max(0, Number(getConfig('scanSubfolders', 2))));
@@ -57,8 +68,9 @@ class GitContext extends EventEmitter {
     const seen = new Set();
     const discoveredRoots = new Map();
 
+    const maxRepos = this.maxRepos;
     const scan = (dir, depth) => {
-      if (foundRoots.length >= MAX_REPOS) return;
+      if (foundRoots.length >= maxRepos) return;
       const lexicalDir = path.resolve(dir);
       const resolved = this.normalizeRoot(dir);
       if (seen.has(resolved)) return discoveredRoots.get(resolved);
@@ -227,7 +239,8 @@ class GitContext extends EventEmitter {
   }
 
   async refreshAll(opts) {
-    await Promise.all(this.repos.map((r) => r.refresh(opts).catch(() => {})));
+    const limit = Math.max(1, Number(getConfig('refreshConcurrency', DEFAULT_REFRESH_CONCURRENCY)) || DEFAULT_REFRESH_CONCURRENCY);
+    await mapWithPool(this.repos, (repo) => repo.refresh(opts).catch(() => {}), limit);
   }
 
   async repoForFile(fsPath) {

@@ -12,6 +12,7 @@ class SidebarLogViewProvider {
     this.panelMode = panelMode;
     this.filter = { ...EMPTY_FILTER };
     this.view = null;
+    this._dirty = false;
   }
 
   resolveWebviewView(view) {
@@ -24,8 +25,20 @@ class SidebarLogViewProvider {
         vscode.window.showErrorMessage(`IDEA Git: ${err?.message || err}`);
       });
     });
+    if (typeof view.onDidChangeVisibility === 'function') {
+      view.onDidChangeVisibility(() => {
+        if (this.isVisible()) this.refresh();
+      });
+    }
     this.updateContext();
     this.refresh();
+  }
+
+  /** A view that is not visible must not pull git data. */
+  isVisible() {
+    if (!this.view) return false;
+    if (this.view.visible === undefined) return true;
+    return this.view.visible === true;
   }
 
   scopedRepos() {
@@ -65,6 +78,11 @@ class SidebarLogViewProvider {
 
   refresh() {
     if (!this.session) return;
+    if (!this.isVisible()) {
+      this._dirty = true;
+      return;
+    }
+    this._dirty = false;
     this.session.repos = this.scopedRepos();
     this.updateContext();
     this.session.push();

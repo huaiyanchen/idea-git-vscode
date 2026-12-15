@@ -129,6 +129,8 @@
   "cfg.ideaGit.beforeCommitChecks": "Run lightweight Before-Commit checks (TODO / FIXME / debugger / conflict markers).",
   "cfg.ideaGit.blameIgnoreWhitespace": "Ignore whitespace in Blame (-w)",
   "cfg.ideaGit.scanSubfolders": "Subfolder depth to scan for nested .git repositories (0-3).",
+  "cfg.ideaGit.maxRepos": "Maximum number of Git repositories discovered in the workspace.",
+  "cfg.ideaGit.refreshConcurrency": "Maximum number of Git processes running in parallel during a refresh.",
   "cfg.ideaGit.pushOnCommit": "Open Push flow automatically after Commit.",
   "cfg.ideaGit.confirmForcePush": "Ask for confirmation before Force Push (--force-with-lease).",
   "cfg.ideaGit.maxHistoryItems": "Maximum commits to load per Git Log query.",

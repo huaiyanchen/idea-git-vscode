@@ -1,6 +1,7 @@
 'use strict';
 
 const vscode = require('vscode');
+const path = require('path');
 const { GitContext } = require('./context');
 const { setOutputChannel } = require('./git/cli');
 const { BlobDocumentProvider, SCHEME } = require('./ui/blobProvider');
@@ -15,6 +16,18 @@ const { ShelfTreeProvider } = require('./views/shelf');
 const { SidebarLogViewProvider } = require('./views/logView');
 const { registerAllCommands } = require('./commands');
 const { debounce, getConfig } = require('./util');
+
+const POLL_INTERVAL_MS = 50000;
+const UI_FRAME_DEBOUNCE_MS = 180;
+const MAX_INLINE_BLAME_LINES = 5000;
+
+/** Inline blame on very large files is too expensive to run per caret. */
+function isFileTooLargeForInlineBlame(repo, fsPath) {
+  if (!repo || typeof repo.getFileLineCount !== 'function') return false;
+  const relative = path.relative(repo.root, fsPath);
+  if (relative.startsWith('..')) return false;
+  return repo.getFileLineCount(relative) > MAX_INLINE_BLAME_LINES;
+}
 
 async function activate(extCtx) {
   const output = vscode.window.createOutputChannel('Git (IDEA)');
@@ -59,12 +72,7 @@ async function activate(extCtx) {
 
   ctx.on('repoChange', (ev) => {
     updateContextKeys();
-    decorations.rebuild();
-    statusBar.update();
-    commitPanel.refresh();
-    branchesProvider.refresh();
-    shelfProvider.refresh();
-    if (ev.headChanged) { sidebarLog.refresh(); panelLog.refresh(); }
+    scheduleUiRefresh(Boolean(ev && ev.headChanged));
   });
 
   ctx.on('activeRepoChanged', () => {
@@ -76,14 +84,27 @@ async function activate(extCtx) {
 
   ctx.on('reposChanged', () => {
     updateContextKeys();
+    scheduleUiRefresh(true);
+  });
+
+  let pendingHeadChanged = false;
+  let uiRefreshTimer = null;
+  const flushUiRefresh = () => {
+    uiRefreshTimer = null;
     decorations.rebuild();
     statusBar.update();
     commitPanel.refresh();
     branchesProvider.refresh();
     shelfProvider.refresh();
-    sidebarLog.refresh();
-    panelLog.refresh();
-  });
+    if (pendingHeadChanged) { sidebarLog.refresh(); panelLog.refresh(); }
+    pendingHeadChanged = false;
+  };
+  /** Coalesce the bursts of repository changes into a single UI update. */
+  function scheduleUiRefresh(headChanged = false) {
+    pendingHeadChanged = pendingHeadChanged || headChanged;
+    if (uiRefreshTimer) clearTimeout(uiRefreshTimer);
+    uiRefreshTimer = setTimeout(flushUiRefresh, UI_FRAME_DEBOUNCE_MS);
+  }
 
   registerAllCommands(extCtx, {
     ctx,
@@ -102,14 +123,36 @@ async function activate(extCtx) {
   updateContextKeys();
   await ctx.refreshAll();
 
-  const triggerRefresh = debounce(() => {
-    if (getConfig('autoRefresh', true)) {
-      ctx.refreshAll().then(() => {
-        branchesProvider.refresh();
-        shelfProvider.refresh();
-      });
+  /** Refresh only the repository owning a file, without refs and stashes. */
+  const refreshRepoOfFile = async (fsPath) => {
+    const repo = await ctx.repoForFile(fsPath);
+    if (!repo) return null;
+    await repo.refresh({ skipRefs: true, skipStashes: true });
+    return repo;
+  };
+
+  // Reference fingerprints used to skip the expensive ref/stash reads.
+  const refStamps = new Map();
+  const refsChanged = (repo) => {
+    const stamp = repo.refsStamp();
+    const previous = refStamps.get(repo.root);
+    refStamps.set(repo.root, stamp);
+    return previous !== stamp;
+  };
+
+  const pollRepositories = async () => {
+    if (!getConfig('autoRefresh', true)) return;
+    const changed = [];
+    for (const repo of ctx.repos) {
+      const refsMoved = refsChanged(repo);
+      await repo.refresh(refsMoved ? {} : { skipRefs: true, skipStashes: true });
+      if (refsMoved) changed.push(repo);
     }
-  }, 400);
+    if (changed.length) {
+      branchesProvider.refresh();
+      shelfProvider.refresh();
+    }
+  };
 
   extCtx.subscriptions.push(
     vscode.workspace.onDidChangeWorkspaceFolders(async () => {
@@ -119,32 +162,42 @@ async function activate(extCtx) {
     }),
     vscode.workspace.onDidSaveTextDocument((doc) => {
       blame.invalidateFile(doc.uri.fsPath);
-      triggerRefresh();
+      if (!getConfig('autoRefresh', true)) return;
+      refreshRepoOfFile(doc.uri.fsPath).then(() => {
+        commitPanel.refresh();
+      });
     }),
     vscode.window.onDidChangeActiveTextEditor(async (ed) => {
       if (ed && ed.document.uri.scheme === 'file') {
         const repo = await ctx.ensureRepoForFile(ed.document.uri.fsPath);
         if (repo) ctx.setActiveRepo(repo);
-        blame.updateCaretBlame(ed);
+        if (!isFileTooLargeForInlineBlame(repo, ed.document.uri.fsPath)) blame.updateCaretBlame(ed);
       }
     }),
     vscode.window.onDidChangeTextEditorSelection(
-      debounce((ev) => blame.updateCaretBlame(ev.textEditor), 180)
+      debounce((ev) => {
+        const editor = ev.textEditor;
+        if (!editor) return;
+        const repo = ctx.activeRepo;
+        if (isFileTooLargeForInlineBlame(repo, editor.document.uri.fsPath)) return;
+        blame.updateCaretBlame(editor);
+      }, 180)
     ),
     vscode.window.onDidChangeWindowState((st) => {
-      if (st.focused) triggerRefresh();
-    })
-  );
-
-  // Foreground-only 20s poll
-  const timer = setInterval(() => {
-    if (vscode.window.state?.focused && getConfig('autoRefresh', true)) {
-      ctx.refreshAll().then(() => {
+      if (!st.focused || !getConfig('autoRefresh', true)) return;
+      ctx.refreshAll({ skipRefs: true, skipStashes: true }).then(() => {
         branchesProvider.refresh();
         shelfProvider.refresh();
       });
+    })
+  );
+
+  // Foreground-only poll; refs and stashes are only re-read when they moved.
+  const timer = setInterval(() => {
+    if (vscode.window.state?.focused && getConfig('autoRefresh', true)) {
+      pollRepositories();
     }
-  }, 20000);
+  }, POLL_INTERVAL_MS);
   if (typeof timer.unref === 'function') timer.unref();
   extCtx.subscriptions.push({ dispose: () => clearInterval(timer) });
 

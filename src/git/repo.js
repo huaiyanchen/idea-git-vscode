@@ -48,6 +48,37 @@ function detectOperation(gitDir) {
   return 'none';
 }
 
+/** Stable signature of the parts of the state the UI reacts to. */
+function stateSignature(state) {
+  if (!state) return '';
+  const entries = (state.entries || [])
+    .map((e) => `${e.path}|${e.origPath || ''}|${e.status}|${e.x || ''}|${e.y || ''}|${e.untracked ? 1 : 0}|${e.ignored ? 1 : 0}|${e.conflicted ? 1 : 0}`)
+    .sort()
+    .join('\n');
+  const refGroups = state.refs || {};
+  const refList = Array.isArray(refGroups)
+    ? refGroups.flatMap((group) => group.items || group)
+    : [...(refGroups.local || []), ...(refGroups.remote || []), ...(refGroups.tags || [])];
+  const refs = refList
+    .map((r) => `${r.name}|${r.sha || r.oid || ''}|${r.upstream || ''}|${r.ahead || 0}|${r.behind || 0}|${r.gone ? 1 : 0}`)
+    .sort()
+    .join('\n');
+  const stashes = (state.stashes || []).map((s) => `${s.ref}|${s.sha}|${s.date || ''}`).sort().join('\n');
+  return [
+    state.headOid || '',
+    state.branch || '',
+    state.upstream || '',
+    state.ahead || 0,
+    state.behind || 0,
+    state.detached ? 1 : 0,
+    state.operation || 'none',
+    state.conflictedCount || 0,
+    entries,
+    refs,
+    stashes,
+  ].join('\u0001');
+}
+
 class Repo extends EventEmitter {
   constructor(root) {
     super();
@@ -79,6 +110,9 @@ class Repo extends EventEmitter {
     this._commitFilesCache = new Map();
     this._commitBodyCache = new Map();
     this._moduleCache = new Map();
+    this._authorsCache = null;
+    this._branchContainsCache = new Map();
+    this._blameLineCache = new Map();
   }
 
   _setBoundedCache(cache, key, value, maxSize = 500) {
@@ -146,6 +180,7 @@ class Repo extends EventEmitter {
 
     const prevHead = this.state.headOid;
     const prevBranch = this.state.branch;
+    const prevSignature = stateSignature(this.state);
 
     this.state = {
       ...parsed,
@@ -155,10 +190,16 @@ class Repo extends EventEmitter {
       conflictedCount,
     };
 
+    if (prevSignature === stateSignature(this.state)) return this.state;
+
     this.emit('change', {
       repo: this,
       headChanged: prevHead !== this.state.headOid || prevBranch !== this.state.branch,
     });
+    if (prevHead !== this.state.headOid) {
+      this._authorsCache = null;
+      this._branchContainsCache.clear();
+    }
     return this.state;
   }
 
@@ -177,6 +218,29 @@ class Repo extends EventEmitter {
     ].join(LOG_SEP);
     const res = await runGit(this.root, ['for-each-ref', sortFlag, `--format=${fmt}`, 'refs/heads', 'refs/remotes', 'refs/tags']);
     return parseRefs(res.stdout);
+  }
+
+  /**
+   * Cheap fingerprint of the reference files.
+   *
+   * Used to decide whether a poll has to re-read refs and stashes at all.
+   */
+  refsStamp() {
+    const files = [
+      path.join(this.gitDir || path.join(this.root, '.git'), 'HEAD'),
+      path.join(this.gitDir || path.join(this.root, '.git'), 'packed-refs'),
+      path.join(this.gitDir || path.join(this.root, '.git'), 'refs', 'stash'),
+    ];
+    const parts = [];
+    for (const file of files) {
+      try {
+        const stat = fs.statSync(file);
+        parts.push(`${file}:${stat.mtimeMs}:${stat.size}`);
+      } catch {
+        parts.push(`${file}:-`);
+      }
+    }
+    return parts.join('|');
   }
 
   async getStashes() {
@@ -265,9 +329,35 @@ class Repo extends EventEmitter {
   }
 
   async getBranchesContaining(sha) {
-    const res = await runGit(this.root, ['branch', '-a', '--contains', sha, '--format=%(refname:short)'], { allowNonZero: true });
+    const key = String(sha || '').trim();
+    if (!key) return [];
+    const cached = this._branchContainsCache.get(key);
+    if (cached) return cached;
+    const res = await runGit(this.root, ['branch', '-a', '--contains', key, '--format=%(refname:short)'], { allowNonZero: true });
     if (res.code !== 0) return [];
-    return res.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+    const branches = res.stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+    this._setBoundedCache(this._branchContainsCache, key, branches, 200);
+    return branches;
+  }
+
+  /**
+   * Branches containing a commit without blocking the caller.
+   *
+   * The first request starts the git query and returns the cached value
+   * (empty at first); the result is filled in when the query finishes.
+   */
+  getBranchesContainingDeferred(sha) {
+    const key = String(sha || '').trim();
+    if (!key) return { branches: [], ready: Promise.resolve([]) };
+    const cached = this._branchContainsCache.get(key);
+    if (cached) return { branches: cached, ready: Promise.resolve(cached) };
+    const ready = this.getBranchesContaining(key)
+      .then((branches) => {
+        this._branchContainsCache.set(key, branches);
+        return branches;
+      })
+      .catch(() => []);
+    return { branches: [], ready };
   }
 
   async getRecentCommitMessages(limit = 30) {
@@ -285,19 +375,21 @@ class Repo extends EventEmitter {
   }
 
   async getAuthors(limit = 5000) {
-    const res = await runGit(this.root, ['log', '--all', `--max-count=${limit}`, `--format=%an${LOG_SEP}%ae`], { allowNonZero: true });
+    const head = this.state.headOid || '';
+    if (this._authorsCache && this._authorsCache.head === head) return this._authorsCache.authors;
+    const res = await runGit(this.root, ['shortlog', '-sne', '--all'], { allowNonZero: true });
     if (res.code !== 0) return [];
-    const map = new Map();
+    const authors = [];
     for (const line of res.stdout.split('\n')) {
-      if (!line) continue;
-      const [name, email] = line.split(LOG_SEP);
-      if (!name) continue;
-      const key = (email || name).toLowerCase();
-      const prev = map.get(key) || { name, email: email || '', count: 0 };
-      prev.count += 1;
-      map.set(key, prev);
+      if (!line.trim()) continue;
+      const match = line.match(/^\s*(\d+)\s+(.*?)\s*<([^>]*)>\s*$/);
+      if (!match) continue;
+      const [, count, name, email] = match;
+      authors.push({ name, email, count: Number(count) });
     }
-    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+    authors.sort((a, b) => b.count - a.count);
+    this._authorsCache = { head, authors };
+    return authors;
   }
 
   async getOutgoingCommits(branch, upstream) {
@@ -317,18 +409,32 @@ class Repo extends EventEmitter {
   }
 
   async getBlame(relPath, rev, lineRange) {
+    const cleanRel = normalizeRel(relPath);
+    const singleLine = Boolean(lineRange && lineRange.start && lineRange.end && lineRange.start === lineRange.end);
+    if (singleLine && !rev) {
+      const cacheKey = `${cleanRel}:${lineRange.start}:${this.state.headOid || ''}`;
+      const cached = this._blameLineCache.get(cacheKey);
+      if (cached) return cached;
+    }
     const args = ['blame', '--line-porcelain'];
     if (getConfig('blameIgnoreWhitespace', true)) args.push('-w');
     if (getConfig('blameDetectMoves', true)) args.push('-M');
-    if (getConfig('blameDetectCopies', true)) args.push('-C');
+    // Copy detection across the whole history is extremely slow in big
+    // repositories, so single line queries never use it.
+    if (getConfig('blameDetectCopies', true) && !singleLine) args.push('-C');
     if (lineRange && lineRange.start && lineRange.end) {
       args.push('-L', `${lineRange.start},${lineRange.end}`);
     }
     if (rev) args.push(rev);
-    args.push('--', normalizeRel(relPath));
+    args.push('--', cleanRel);
     const res = await runGit(this.root, args, { allowNonZero: true });
     if (res.code !== 0) return [];
-    return parseBlamePorcelain(res.stdout);
+    const entries = parseBlamePorcelain(res.stdout);
+    if (singleLine && !rev) {
+      const cacheKey = `${cleanRel}:${lineRange.start}:${this.state.headOid || ''}`;
+      this._setBoundedCache(this._blameLineCache, cacheKey, entries, 200);
+    }
+    return entries;
   }
 
   async getSelectionHistory(relPath, startLine, endLine) {
@@ -338,6 +444,24 @@ class Repo extends EventEmitter {
       { allowNonZero: true }
     );
     return res.code === 0 ? res.stdout : '';
+  }
+
+  /**
+   * Number of lines of a file in the working tree.
+   *
+   * Used to skip the automatic inline blame on very large files, where the
+   * per caret blame query is too expensive.
+   */
+  getFileLineCount(relPath) {
+    try {
+      const content = fs.readFileSync(path.join(this.root, normalizeRel(relPath)), 'utf8');
+      if (!content) return 0;
+      let lines = 1;
+      for (let i = 0; i < content.length; i += 1) if (content.charCodeAt(i) === 10) lines += 1;
+      return lines;
+    } catch {
+      return 0;
+    }
   }
 
   async getBlob(ref, relPath) {

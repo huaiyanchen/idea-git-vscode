@@ -1406,6 +1406,18 @@
           "maximum": 3,
           "description": "%cfg.ideaGit.scanSubfolders%"
         },
+        "ideaGit.maxRepos": {
+          "type": "number",
+          "default": 64,
+          "minimum": 1,
+          "description": "%cfg.ideaGit.maxRepos%"
+        },
+        "ideaGit.refreshConcurrency": {
+          "type": "number",
+          "default": 4,
+          "minimum": 1,
+          "description": "%cfg.ideaGit.refreshConcurrency%"
+        },
         "ideaGit.pushOnCommit": {
           "type": "boolean",
           "default": false,
