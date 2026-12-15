@@ -766,7 +766,7 @@ const COMMIT_CLIENT_JS = `
       if (msgEl) msgEl.focus();
     } else if (msg.type === 'focusFiles') {
       const wanted = new Set(msg.ids || []);
-      state.checked = wanted;
+      for (const id of wanted) state.checked.add(id);
       state.known = new Set([...state.known, ...wanted]);
       state.selectedId = wanted.values().next().value || null;
       render();

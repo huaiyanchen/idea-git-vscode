@@ -1,15 +1,11 @@
 'use strict';
 
 const vscode = require('vscode');
-const { getNonce, shortSha } = require('../util');
+const { getNonce } = require('../util');
 const { runGit } = require('../git/cli');
 
 const SEP = '\x00';
 const FIELD = '\x1f';
-
-function escapeHtml(text) {
-  return String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-}
 
 /**
  * Parse `git log --format=%x00%H%x1f%an%x1f%aI%x1f%s -L<start>,<end>:<path>` output.
@@ -69,4 +65,4 @@ async function openSelectionHistory(repo, relPath, start, end) {
   </script></body></html>`;
 }
 
-module.exports = { openSelectionHistory, escapeHtml, parseSelectionHistory };
+module.exports = { openSelectionHistory, parseSelectionHistory };
