@@ -15,8 +15,14 @@ const vscodeMock = {
   window: {
     showErrorMessage: () => undefined,
     showInformationMessage: () => undefined,
+    showWarningMessage: () => undefined,
     showInputBox: async () => undefined,
     showQuickPick: async () => undefined,
+    createWebviewPanel: () => {
+      vscodeMock.window.createdPanels += 1;
+      return { webview: { html: '', onDidReceiveMessage: () => ({ dispose() {} }) }, dispose() {} };
+    },
+    createdPanels: 0,
   },
   commands: {
     registered: new Map(),
@@ -248,9 +254,79 @@ test('discoverRepos deduplicates symlinked workspace roots and emits an initial 
   ctx.on('activeRepoChanged', () => { activeEvents += 1; });
   await ctx.discoverRepos([{ uri: { fsPath: repoRoot } }, { uri: { fsPath: link } }]);
   assert.equal(ctx.repos.length, 1);
-  assert.ok([repoRoot, link].includes(ctx.repos[0].root));
+  assert.equal(ctx.repos[0].root, repoRoot, 'the repository keeps its lexical workspace path');
   assert.equal(activeEvents, 1);
   ctx.dispose();
+});
+
+test('nested repositories keep their lexical roots for stable persistence keys', async () => {
+  const realWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-nested-'));
+  const nested = path.join(realWorkspace, 'modules', 'nested-repo');
+  fs.mkdirSync(nested, { recursive: true });
+  git(nested, 'init');
+  const workspace = `${realWorkspace}-link`;
+  fs.symlinkSync(realWorkspace, workspace, 'dir');
+  const ctx = new GitContext({ workspaceState: { get: (_k, fallback) => fallback } });
+  await ctx.discoverRepos([{ uri: { fsPath: workspace } }]);
+  const nestedRepo = ctx.repos.find((repo) => path.basename(repo.root) === 'nested-repo');
+  assert.ok(nestedRepo, 'the nested repository is discovered');
+  assert.equal(nestedRepo.root, path.join(workspace, 'modules', 'nested-repo'), 'the nested repository keeps the lexical path');
+  ctx.dispose();
+});
+
+test('changelist and favorite keys migrate from the real path of v1.1.1', async () => {
+  const root = setupRepo();
+  const ctx = new GitContext({ workspaceState: { get: (_k, fallback) => fallback } });
+  const legacyRoot = fs.realpathSync(root);
+  ctx._changelists.assignments[`${legacyRoot}::a.txt`] = 'cl_legacy';
+  ctx._changelists.lists.push({ id: 'cl_legacy', name: 'Legacy', comment: '' });
+  ctx._favorites.add(`${legacyRoot}::main`);
+  assert.equal(ctx.getChangelistForFile(root, 'a.txt'), 'cl_legacy');
+  assert.equal(ctx.isFavoriteBranch(root, 'main'), true);
+  ctx.dispose();
+});
+
+test('repoRelativePath rejects paths that escape the repository', () => {
+  const root = setupRepo();
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-outside-'));
+  const link = path.join(root, 'escape');
+  fs.symlinkSync(outside, link, 'dir');
+  fs.writeFileSync(path.join(outside, 'f.txt'), 'x\n');
+  assert.equal(repoRelativePath(root, path.join(link, 'f.txt')), 'escape/f.txt');
+  assert.equal(repoRelativePath(root, path.join(outside, 'f.txt')), null);
+});
+
+test('repoRelativePath resolves a missing file through a symlinked workspace', () => {
+  const root = setupRepo();
+  const link = `${root}-link`;
+  fs.symlinkSync(root, link, 'dir');
+  const missing = path.join(link, 'deep', 'nested', 'newfile.txt');
+  const rel = repoRelativePath(root, missing);
+  assert.ok(rel, 'the missing file still resolves to a repository path');
+  assert.equal(rel.startsWith('..'), false);
+  assert.equal(rel, 'deep/nested/newfile.txt');
+});
+
+test('the normalized path cache recomputes after the TTL expires', () => {
+  const util = require('../src/util');
+  const root = setupRepo();
+  const target = path.join(root, 'target');
+  fs.mkdirSync(target);
+  const link = path.join(root, 'link');
+  fs.symlinkSync(target, link, 'dir');
+  let now = Date.now();
+  util.setNormalizedPathCacheOptions({ now: () => now, ttlMs: 1000, reset: true });
+  try {
+    assert.equal(normalizePathForComparison(link), fs.realpathSync(target));
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-ttl-'));
+    fs.unlinkSync(link);
+    fs.symlinkSync(other, link, 'dir');
+    assert.equal(normalizePathForComparison(link), fs.realpathSync(target), 'the cached value survives inside the TTL');
+    now += 5000;
+    assert.equal(normalizePathForComparison(link), fs.realpathSync(other), 'the value is recomputed after the TTL');
+  } finally {
+    util.setNormalizedPathCacheOptions({ now: () => Date.now(), ttlMs: 2000, reset: true });
+  }
 });
 
 test('discoverRepos removes a dynamic repository whose root was deleted', async (t) => {
@@ -479,6 +555,43 @@ test('missing repoRoot produces a warning and no push dialog', async () => {
   await vscodeMock.commands.registered.get('ideaGit.push')({ repoRoot: '/removed' });
   assert.equal(warnings.length, 2);
   assert.equal(executedCommands.length, beforeDialogs);
+  assert.equal(vscodeMock.window.createdPanels, 0, 'no push dialog was opened');
+});
+
+test('commands without a repository report the missing repository once', async () => {
+  const warnings = [];
+  const infos = [];
+  vscodeMock.window.showWarningMessage = (message) => { warnings.push(message); };
+  vscodeMock.window.showInformationMessage = (message) => { infos.push(message); };
+  const registerAllCommands = loadCommands();
+  registerAllCommands({ subscriptions: [] }, {
+    ctx: { repos: [], activeRepo: null, repoForFile: async () => null },
+    commitPanel: {}, branchesProvider: {}, shelfProvider: {}, sidebarLog: {}, panelLog: {}, logManager: {}, blame: {}, output: {},
+  });
+  await vscodeMock.commands.registered.get('ideaGit.push')();
+  await vscodeMock.commands.registered.get('ideaGit.pull')();
+  assert.equal(infos.length, 2, 'every repository-less command reports the missing repository');
+  assert.equal(warnings.length, 0, 'no duplicate warning is shown');
+  assert.equal(vscodeMock.window.createdPanels, 0, 'no dialog was opened');
+});
+
+test('file commands outside a repository warn exactly once', async () => {
+  const warnings = [];
+  vscodeMock.window.showWarningMessage = (message) => { warnings.push(message); };
+  const registerAllCommands = loadCommands();
+  const ctx = {
+    repos: [],
+    activeRepo: null,
+    repoForFile: async () => null,
+    ensureRepoForFile: async () => null,
+  };
+  registerAllCommands({ subscriptions: [] }, {
+    ctx,
+    commitPanel: {}, branchesProvider: {}, shelfProvider: {}, sidebarLog: {}, panelLog: {}, logManager: {}, blame: {}, output: {},
+  });
+  await vscodeMock.commands.registered.get('ideaGit.stage')(vscodeMock.Uri.file('/tmp/not-a-repo/file.txt'));
+  assert.equal(warnings.length, 1, 'the file command warns once');
+  assert.ok(warnings[0].length > 0);
 });
 
 test('activation refreshes all views when a dynamic repository is registered', async () => {

@@ -7,10 +7,12 @@
 - Restore the hidden Branches popup, Reset HEAD, Manage Remotes and Clone entries in the native Git submenu.
 - Add a shared `Git (IDEA)` command category and clean English/Chinese command titles without repeated prefixes or mixed-locale labels.
 - Synchronize Log refresh, search and filters between the sidebar Git Log and the bottom Git panel, with separate filtered context keys.
-- Preserve lexical repository roots and Changelist keys while normalizing only comparisons, preventing duplicate repositories and out-of-repository file arguments in symlinked workspaces.
-- Route file-menu actions to the selected resource; missing repositories now produce a warning and stop the command. Dynamic discovery is asynchronous, refreshes refs and views before returning, and removes deleted roots.
+- Keep lexical repository roots for the workspace and for nested repositories so duplicate registration is avoided and Changelist/favorite keys stay compatible; keys written with the real path of v1.1.1 are still resolved.
+- Compute repository relative paths from the lexical paths first and fall back to the real paths, rejecting paths that still escape the repository instead of handing an out-of-repository path to git.
+- Route file-menu actions to the selected resource; a missing repository produces exactly one message and stops the command, both for repository commands and for file commands such as Blame.
 - Make Clone reachable without a repository by relaxing parent submenu gates and retaining repository requirements on the other child commands.
 - Add path-cache invalidation and failed-probe throttling, localize Log prompts, and keep the author dropdown aligned with its button and within the viewport.
+- Keep the Log popups inside the viewport when the panel is short, and stop the date/view-option clicks from closing their own popup.
 
 ## 1.0.2
 

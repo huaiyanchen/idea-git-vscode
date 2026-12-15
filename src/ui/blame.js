@@ -3,6 +3,7 @@
 const path = require('path');
 const vscode = require('vscode');
 const { getConfig, shortSha, relativeTime, formatDate, repoRelativePath } = require('../util');
+const { getMessages } = require('../i18n');
 
 function safeIsoDate(ms) {
   if (!Number.isFinite(ms) || ms <= 0) return '';
@@ -46,6 +47,7 @@ class IdeaBlameController {
     this._blameCache = new Map();
     this.heatDecos = new WeakMap();
     this._heatEditors = new Set();
+    this._warnedNoRepo = new Set();
     this.colorMode = getConfig('blameColorMode', 'age'); // `${fsPath}:${rev}` -> entries[]
 
     this.inlineDeco = vscode.window.createTextEditorDecorationType({
@@ -95,8 +97,15 @@ class IdeaBlameController {
     }
 
     const repo = await this.ctx.repoForFile(fsPath);
-    if (!repo) return;
+    if (!repo) {
+      this.warnNoRepo(fsPath);
+      return;
+    }
     const rel = repoRelativePath(repo.root, fsPath);
+    if (!rel) {
+      vscode.window.showWarningMessage(getMessages().pathOutsideRepo);
+      return;
+    }
     const cacheKey = `${fsPath}:${rev}`;
     let entries = this._blameCache.get(cacheKey);
     if (!entries) {
@@ -176,6 +185,12 @@ class IdeaBlameController {
     }
   }
 
+  warnNoRepo(fsPath) {
+    if (this._warnedNoRepo.has(fsPath)) return;
+    this._warnedNoRepo.add(fsPath);
+    vscode.window.showWarningMessage(getMessages().repoNotFound);
+  }
+
   async updateCaretBlame(editor, force = false) {
     if (!this.inlineEnabled || !editor || editor.document.uri.scheme !== 'file') return;
     const fsPath = editor.document.uri.fsPath;
@@ -189,8 +204,15 @@ class IdeaBlameController {
     this._lastCaretKey = key;
 
     const repo = await this.ctx.repoForFile(fsPath);
-    if (!repo) return;
+    if (!repo) {
+      this.warnNoRepo(fsPath);
+      return;
+    }
     const rel = repoRelativePath(repo.root, fsPath);
+    if (!rel) {
+      vscode.window.showWarningMessage(getMessages().pathOutsideRepo);
+      return;
+    }
     const entries = await repo.getBlame(rel, undefined, { start: line, end: line });
     if (this._lastCaretKey !== key || editor.document.isClosed) return;
     if (!entries.length) {

@@ -102,18 +102,39 @@ function makeElement(id) {
 
 function makeDom() {
   const elements = new Map();
+  const docListeners = new Map();
   return {
     elements,
+    docListeners,
     doc: {
       getElementById(id) {
         if (!elements.has(id)) elements.set(id, makeElement(id));
         return elements.get(id);
       },
       createElement() { return makeElement('created'); },
-      addEventListener() {},
+      addEventListener(type, handler) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(handler);
+      },
       querySelectorAll() { return []; },
     },
   };
+}
+
+/** Click an element and bubble the event to the document listeners. */
+function clickWithBubble(elements, docListeners, id) {
+  const element = elements.get(id);
+  let stopped = false;
+  const event = {
+    stopPropagation() { stopped = true; },
+    preventDefault() {},
+    currentTarget: element,
+    clientX: 10,
+    clientY: 10,
+  };
+  if (typeof element.onclick === 'function') element.onclick(event);
+  if (!stopped) for (const handler of docListeners.get('click') || []) handler(event);
+  return stopped;
 }
 
 test('undoLastCommit resets HEAD to the parent of the given commit (T-A)', async () => {
@@ -161,6 +182,32 @@ test('the author menu anchors to its button and stays inside the viewport', () =
   client.onHostMessage({ type: 'authors', authors: [{ name: 'Alice', count: 3 }] });
   assert.equal(popover.style.left, '60px');
   assert.equal(popover.style.top, '24px', 'the menu opens just below the button');
+});
+
+test('an oversized popup never leaves the viewport', () => {
+  const { elements, doc } = makeDom();
+  const factory = new Function('document', 'acquireVsCodeApi', 'window', `return (${LOG_CLIENT_JS})();`);
+  const client = factory(doc, () => ({ postMessage() {} }), { innerWidth: 480, innerHeight: 120, addEventListener() {} });
+  const popover = elements.get('logPopover');
+  popover.getBoundingClientRect = () => ({ width: 220, height: 400 });
+  const button = elements.get('pillUser');
+  button.getBoundingClientRect = () => ({ left: 20, right: 90, top: 10, bottom: 20 });
+  client.onHostMessage({ type: 'authors', authors: [{ name: 'Alice', count: 3 }] });
+  assert.ok(Number.parseFloat(popover.style.top) >= 4, 'the popup top stays inside the viewport');
+  assert.ok(popover.style.maxHeight !== '', 'an oversized popup is shrunk');
+});
+
+test('the date and view options popups stay open when they are clicked', () => {
+  const { elements, doc, docListeners } = makeDom();
+  const factory = new Function('document', 'acquireVsCodeApi', 'window', `return (${LOG_CLIENT_JS})();`);
+  factory(doc, () => ({ postMessage() {} }), { innerWidth: 800, innerHeight: 600, addEventListener() {} });
+  for (const id of ['pillDate', 'btnEye']) {
+    const element = elements.get(id);
+    element.getBoundingClientRect = () => ({ left: 10, right: 60, top: 10, bottom: 20 });
+    const stopped = clickWithBubble(elements, docListeners, id);
+    assert.equal(stopped, true, `${id} stops the click from closing the popup`);
+    assert.equal(elements.get('logPopover').style.display, 'block', `${id} keeps its popup open`);
+  }
 });
 
 test('blame heat maps are isolated per editor (T-B)', () => {

@@ -8,7 +8,7 @@ const { makeBlobUri } = require('./ui/blobProvider');
 const { openPushDialog } = require('./ui/pushDialog');
 const { openInteractiveRebaseDialog } = require('./ui/rebaseDialog');
 const { openPartialCommitDialog } = require('./ui/hunkDialog');
-const { getConfig, normalizeRel, shortSha, isSameOrChildPath, repoRelativePath } = require('./util');
+const { getConfig, shortSha, isSameOrChildPath, repoRelativePath } = require('./util');
 const { DEFAULT_CL_ID } = require('./context');
 const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const { runGit } = require('./git/cli');
@@ -45,7 +45,11 @@ function registerAllCommands(extCtx, services) {
       }
       return repo;
     }
-    if (ctx.repos.length <= 1) return ctx.repos[0] || null;
+    if (ctx.repos.length === 0) {
+      showNoRepoMessage();
+      return null;
+    }
+    if (ctx.repos.length === 1) return ctx.repos[0];
     if (ctx.activeRepo) return ctx.activeRepo;
     const picked = await vscode.window.showQuickPick(
       ctx.repos.map((r) => ({ label: r.name, description: r.state.branch, repo: r })),
@@ -74,28 +78,46 @@ function registerAllCommands(extCtx, services) {
     for (const target of logTargets()) target.setFilter(patch);
   };
 
+  let lastResolveError = '';
   const resolveActiveFile = async (arg) => {
+    lastResolveError = '';
     if (arg?.repoRoot && arg?.relPath) {
       const repo = ctx.repos.find((r) => r.root === arg.repoRoot);
       if (!repo) return null;
       const absPath = path.resolve(repo.root, arg.relPath);
       if (!isSameOrChildPath(repo.root, absPath)) return null;
-      return { repo, relPath: normalizeRel(path.relative(repo.root, absPath)), absPath };
+      const relPath = repoRelativePath(repo.root, absPath);
+      if (!relPath) return null;
+      return { repo, relPath, absPath };
     }
     const uri = arg instanceof vscode.Uri ? arg : vscode.window.activeTextEditor?.document?.uri;
     if (!uri || uri.scheme !== 'file') return null;
     const repo = await (repoOwningFile(uri.fsPath) || ctx.ensureRepoForFile(uri.fsPath));
     if (!repo) return null;
-    return { repo, relPath: repoRelativePath(repo.root, uri.fsPath), absPath: uri.fsPath };
+    const relPath = repoRelativePath(repo.root, uri.fsPath);
+    if (!relPath) {
+      showPathOutsideRepoMessage();
+      lastResolveError = 'path';
+      return null;
+    }
+    return { repo, relPath, absPath: uri.fsPath };
   };
 
   const showMissingRepoMessage = () => {
     vscode.window.showWarningMessage(getMessages().repoNotFound);
   };
 
+  const showNoRepoMessage = () => {
+    vscode.window.showInformationMessage(getMessages().noRepoInWorkspace);
+  };
+
+  const showPathOutsideRepoMessage = () => {
+    vscode.window.showWarningMessage(getMessages().pathOutsideRepo);
+  };
+
   const requireRepoForFile = async (arg) => {
     const f = await resolveActiveFile(arg);
-    if (!f) showMissingRepoMessage();
+    if (!f && lastResolveError !== 'path') showMissingRepoMessage();
     return f;
   };
 
@@ -388,10 +410,7 @@ function registerAllCommands(extCtx, services) {
       return;
     }
     const f = await requireRepoForFile(arg);
-    if (!f) {
-      vscode.window.showWarningMessage(getLocale() === 'zh' ? '请在 Git 仓库内的文件中使用“显示选区历史”。' : 'Show History for Selection requires a file inside a Git repository.');
-      return;
-    }
+    if (!f) return;
     if (path.resolve(uri.fsPath) !== path.resolve(f.absPath)) {
       const target = await vscode.workspace.openTextDocument(uri);
       const shown = await vscode.window.showTextDocument(target);

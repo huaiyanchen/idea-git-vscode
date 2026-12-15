@@ -11,6 +11,7 @@ const { getConfig, isSameOrChildPath, normalizeRel, normalizePathForComparison }
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'out', 'target', '.venv', 'venv', '__pycache__', '.idea', '.vscode']);
 const MAX_REPOS = 24;
+const MAX_MISSING_PROBES = 64;
 const DEFAULT_CL_ID = 'default';
 const execFileAsync = promisify(execFile);
 
@@ -57,13 +58,14 @@ class GitContext extends EventEmitter {
 
     const scan = (dir, depth) => {
       if (foundRoots.length >= MAX_REPOS) return;
+      const lexicalDir = path.resolve(dir);
       const resolved = this.normalizeRoot(dir);
       if (seen.has(resolved)) return discoveredRoots.get(resolved);
       if (resolveGitDir(resolved)) {
         seen.add(resolved);
-        foundRoots.push(dir);
-        discoveredRoots.set(resolved, dir);
-        return dir;
+        foundRoots.push(lexicalDir);
+        discoveredRoots.set(resolved, lexicalDir);
+        return lexicalDir;
       }
       if (depth >= depthLimit) return;
       let entries;
@@ -74,7 +76,7 @@ class GitContext extends EventEmitter {
       }
       for (const ent of entries) {
         if (!ent.isDirectory() || SKIP_DIRS.has(ent.name) || ent.name.startsWith('.')) continue;
-        scan(path.join(resolved, ent.name), depth + 1);
+        scan(path.join(lexicalDir, ent.name), depth + 1);
       }
     };
 
@@ -194,15 +196,31 @@ class GitContext extends EventEmitter {
     const promise = (async () => {
       const root = await this.findRepoRoot(fsPath);
       if (!root) {
-        this._missingDirectoryProbes.set(path.dirname(fsPath), Date.now());
+        this._recordMissingProbe(path.dirname(fsPath));
         return null;
       }
       const repo = this.registerRepo(root);
+      this._clearMissingProbes(root);
       await repo.refresh();
       return repo;
     })().finally(() => this._ensurePromises.delete(key));
     this._ensurePromises.set(key, promise);
     return promise;
+  }
+
+  _recordMissingProbe(directory) {
+    if (this._missingDirectoryProbes.size >= MAX_MISSING_PROBES) {
+      const oldest = this._missingDirectoryProbes.keys().next().value;
+      this._missingDirectoryProbes.delete(oldest);
+    }
+    this._missingDirectoryProbes.set(directory, Date.now());
+  }
+
+  /** Drop the negative probes of a directory once a repository shows up there. */
+  _clearMissingProbes(root) {
+    for (const directory of Array.from(this._missingDirectoryProbes.keys())) {
+      if (directory === root || isSameOrChildPath(root, directory)) this._missingDirectoryProbes.delete(directory);
+    }
   }
 
   async refreshAll(opts) {
@@ -276,9 +294,19 @@ class GitContext extends EventEmitter {
     this.emit('changelistsChanged', this._changelists);
   }
 
+  /** Keys that may hold the assignment of a file across v1.1.0/v1.1.1 roots. */
+  _changelistKeyCandidates(repoRoot, relPath) {
+    const rel = normalizeRel(relPath);
+    const keys = [`${repoRoot}::${rel}`];
+    const legacyRoot = this.normalizeRoot(repoRoot);
+    if (legacyRoot && legacyRoot !== repoRoot) keys.push(`${legacyRoot}::${rel}`);
+    return keys;
+  }
+
   getChangelistForFile(repoRoot, relPath) {
-    const key = `${repoRoot}::${normalizeRel(relPath)}`;
-    const assigned = this._changelists.assignments[key];
+    const assigned = this._changelistKeyCandidates(repoRoot, relPath)
+      .map((key) => this._changelists.assignments[key])
+      .find(Boolean);
     if (assigned && this._changelists.lists.some((l) => l.id === assigned)) return assigned;
     return this._changelists.activeId || DEFAULT_CL_ID;
   }
@@ -290,7 +318,9 @@ class GitContext extends EventEmitter {
   }
 
   isFavoriteBranch(repoRoot, branchName) {
-    return this._favorites.has(this.favoriteKey(repoRoot, branchName));
+    if (this._favorites.has(this.favoriteKey(repoRoot, branchName))) return true;
+    const legacyRoot = this.normalizeRoot(repoRoot);
+    return Boolean(legacyRoot) && this._favorites.has(this.favoriteKey(legacyRoot, branchName));
   }
 
   toggleFavoriteBranch(repoRoot, branchName) {

@@ -4,7 +4,14 @@ const path = require('path');
 const crypto = require('crypto');
 const fs = require('fs');
 const normalizedPathCache = new Map();
-const NORMALIZED_PATH_TTL_MS = 2000;
+let normalizedPathTtlMs = 2000;
+let normalizedPathNow = () => Date.now();
+
+function setNormalizedPathCacheOptions(options = {}) {
+  if (typeof options.ttlMs === 'number') normalizedPathTtlMs = options.ttlMs;
+  if (typeof options.now === 'function') normalizedPathNow = options.now;
+  if (options.reset) normalizedPathCache.clear();
+}
 
 function getVscode() {
   try {
@@ -87,12 +94,14 @@ function normalizePathForComparison(input, platform = process.platform) {
   if (!input) return '';
   const cacheKey = `${platform}:${String(input)}`;
   const cached = normalizedPathCache.get(cacheKey);
-  if (cached && Date.now() - cached.timestamp < NORMALIZED_PATH_TTL_MS) {
+  const now = normalizedPathNow();
+  if (cached && now - cached.timestamp < normalizedPathTtlMs) {
+    if (cached.exists) return cached.value;
     try {
-      const stat = fs.lstatSync(String(input));
-      if (cached.exists && cached.mtimeMs === stat.mtimeMs) return cached.value;
+      fs.lstatSync(String(input));
+      // The path appeared since the last miss: recompute the real path.
     } catch {
-      if (!cached.exists) return cached.value;
+      return cached.value;
     }
   }
   const pathApi = platform === 'win32' ? path.win32 : path;
@@ -106,7 +115,7 @@ function normalizePathForComparison(input, platform = process.platform) {
     // Keep the lexical path for missing files and synthetic Windows paths.
   }
   if (platform === 'win32') value = value.replace(/\//g, '\\').toLowerCase();
-  normalizedPathCache.set(cacheKey, { value, exists: Boolean(stat), mtimeMs: stat?.mtimeMs, timestamp: Date.now() });
+  normalizedPathCache.set(cacheKey, { value, exists: Boolean(stat), mtimeMs: stat?.mtimeMs, timestamp: now });
   if (normalizedPathCache.size > 1024) normalizedPathCache.delete(normalizedPathCache.keys().next().value);
   return value;
 }
@@ -119,10 +128,55 @@ function isSameOrChildPath(parentDir, targetPath, platform = process.platform) {
   return rel === '' || (!rel.startsWith('..') && !pathApi.isAbsolute(rel));
 }
 
+function isEscapingRelative(rel) {
+  return rel === '' || rel.startsWith('..') || path.isAbsolute(rel);
+}
+
+function realpathOrNull(target) {
+  try {
+    const realpath = fs.realpathSync.native || fs.realpathSync;
+    return realpath(target);
+  } catch {
+    return null;
+  }
+}
+
+/** Real path of a path whose last segments may not exist on disk yet. */
+function realpathWithMissingLeaf(target) {
+  const direct = realpathOrNull(target);
+  if (direct) return direct;
+  const segments = [];
+  let current = path.resolve(target);
+  while (current !== path.dirname(current)) {
+    segments.unshift(path.basename(current));
+    current = path.dirname(current);
+    const resolved = realpathOrNull(current);
+    if (resolved) return path.join(resolved, ...segments);
+  }
+  return null;
+}
+
+/**
+ * Repository relative path of a file.
+ *
+ * The lexical paths are compared first so symlinked workspaces keep the
+ * workspace visible path (`link2/f.txt`). When the lexical comparison escapes
+ * the repository the real paths are used as a fallback. A path that escapes
+ * under both comparisons is rejected with `null` so callers never hand an
+ * out-of-repository path to git.
+ */
 function repoRelativePath(repoRoot, targetPath) {
-  const normalizedRoot = normalizePathForComparison(repoRoot);
-  const normalizedTarget = normalizePathForComparison(targetPath);
-  return normalizeRel(path.relative(normalizedRoot, normalizedTarget));
+  const root = path.resolve(repoRoot);
+  const target = path.resolve(targetPath);
+  const lexical = path.relative(root, target);
+  if (!isEscapingRelative(lexical)) return normalizeRel(lexical);
+  const realRoot = realpathOrNull(root);
+  const realTarget = realpathWithMissingLeaf(target);
+  if (realRoot && realTarget) {
+    const real = path.relative(realRoot, realTarget);
+    if (!isEscapingRelative(real)) return normalizeRel(real);
+  }
+  return null;
 }
 
 module.exports = {
@@ -138,4 +192,5 @@ module.exports = {
   normalizePathForComparison,
   isSameOrChildPath,
   repoRelativePath,
+  setNormalizedPathCacheOptions,
 };

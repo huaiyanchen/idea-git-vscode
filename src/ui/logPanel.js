@@ -69,14 +69,19 @@ const LOG_CLIENT_JS = String.raw`
     popoverEl.style.display = 'block';
     popoverEl.style.left = '0';
     popoverEl.style.top = '0';
-    const r = popoverEl.getBoundingClientRect();
+    popoverEl.style.maxHeight = '';
+    let r = popoverEl.getBoundingClientRect();
+    if (r.height > window.innerHeight - 8) {
+      popoverEl.style.maxHeight = Math.max(40, window.innerHeight - 8) + 'px';
+      r = popoverEl.getBoundingClientRect();
+    }
     const anchor = anchorRect || { left: x, right: x, top: y, bottom: y };
     popoverEl.style.left = Math.max(4, Math.min(anchor.left, window.innerWidth - r.width - 4)) + 'px';
     const belowY = anchor.bottom + 4;
     const aboveY = anchor.top - r.height - 4;
     const fitsBelow = belowY + r.height <= window.innerHeight - 4;
     const popoverY = fitsBelow ? belowY : Math.max(4, aboveY);
-    popoverEl.style.top = Math.min(popoverY, window.innerHeight - r.height - 4) + 'px';
+    popoverEl.style.top = Math.max(4, Math.min(popoverY, window.innerHeight - r.height - 4)) + 'px';
   }
 
   function emitFilter() { vscode.postMessage({ type: 'filter', filter: state.filter }); updateFilterPills(); }
@@ -339,6 +344,7 @@ const LOG_CLIENT_JS = String.raw`
   bind('pillUser', () => vscode.postMessage({ type: 'requestAuthors' }));
   bind('pillPath', () => vscode.postMessage({ type: 'promptPath' }));
   bind('pillDate', (e) => {
+    e.stopPropagation();
     const today = new Date().toISOString().slice(0, 10);
     const ago = (days) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
     openPop([
@@ -354,9 +360,12 @@ const LOG_CLIENT_JS = String.raw`
     doc.getElementById('searchInput').value = '';
     emitFilter(); renderBranches();
   });
-  bind('btnEye', (e) => openPop([
-    { label: (state.showLongEdges ? '✓ ' : '') + t('logShowLongEdges', 'Show Long Edges'), onClick: () => { state.showLongEdges = !state.showLongEdges; doc.body.classList.toggle('hide-long', !state.showLongEdges); } },
-  ], e.clientX, e.clientY, e.currentTarget.getBoundingClientRect()));
+  bind('btnEye', (e) => {
+    e.stopPropagation();
+    openPop([
+      { label: (state.showLongEdges ? '✓ ' : '') + t('logShowLongEdges', 'Show Long Edges'), onClick: () => { state.showLongEdges = !state.showLongEdges; doc.body.classList.toggle('hide-long', !state.showLongEdges); } },
+    ], e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+  });
 
   doc.getElementById('searchInput').oninput = (e) => { state.filter.text = e.target.value; clearTimeout(state.searchTimer); state.searchTimer = setTimeout(emitFilter, 250); };
   doc.getElementById('branchSearch').oninput = renderBranches;
