@@ -299,6 +299,38 @@ test('the author statistics walk is bounded', async () => {
   );
 });
 
+test('the author statistics fall back to a bounded log walk on older git', async () => {
+  const cliPath = require.resolve('../src/git/cli');
+  const original = require.cache[cliPath].exports;
+  const calls = [];
+  require.cache[cliPath].exports = {
+    ...original,
+    runGit: async (cwd, args) => {
+      calls.push(args);
+      if (args[0] === 'shortlog') return { code: 1, stdout: '', stderr: 'unknown option --max-count' };
+      if (args[0] === 'log') {
+        return { code: 0, stdout: 'Ann\x1fa@b.c\nBob\x1fb@b.c\nAnn\x1fa@b.c\n', stderr: '' };
+      }
+      return { code: 0, stdout: '', stderr: '' };
+    },
+  };
+  delete require.cache[require.resolve('../src/git/repo')];
+  const { Repo } = require('../src/git/repo');
+  require.cache[cliPath].exports = original;
+  const repo = new Repo(process.cwd());
+  const authors = await repo.getAuthors();
+  assert.deepEqual(authors, [
+    { name: 'Ann', email: 'a@b.c', count: 2 },
+    { name: 'Bob', email: 'b@b.c', count: 1 },
+  ], 'the fallback counts the authors of the bounded walk');
+  const logCall = calls.find((args) => args[0] === 'log');
+  assert.ok(logCall, 'the log walk is used');
+  assert.ok(
+    logCall.some((arg) => String(arg).startsWith('--max-count=')),
+    'the fallback walk is bounded as well',
+  );
+});
+
 test('a revision that looks like an option is never passed to git', async () => {
   const cliPath = require.resolve('../src/git/cli');
   const original = require.cache[cliPath].exports;
