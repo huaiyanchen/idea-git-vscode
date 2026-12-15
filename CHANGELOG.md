@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.3
+
+### Robustness
+
+- Cap the refresh concurrency at runtime as well: a manually edited setting can no longer start every repository at once.
+- Follow the working copy more closely in the inline Blame cache, so an edit that keeps the file size and the modification time no longer shows the previous attribution.
+- Accept reference names that contain Unicode whitespace, so such a branch can still be filtered in the Log view.
+- Cover the coalesced view refresh with a regression test, so the one second cap cannot silently disappear again.
+
 ## 1.1.2
 
 ### Multi-repository performance
@@ -29,7 +38,7 @@
 - Detect every reference of a large repository: the fingerprint of the references no longer stops after the first 500 entries, so a branch that is added to a repository with more than 500 branches is noticed.
 - Bound the author statistics: the author list stops after the configured number of commits instead of walking the whole history.
 - Never hand a revision that looks like an option to Git.
-- Cap the concurrency setting at 32 both in the settings schema and at runtime, so a manually edited large value cannot start every repository at once, and cover the coalesced view refresh with a regression test for continuous changes.
+- Cap the concurrency setting at 32, so a large value cannot start every repository at once, and cap the wait for the coalesced view refresh at one second, so a continuous stream of changes cannot starve it.
 
 ## 1.1.1
 
