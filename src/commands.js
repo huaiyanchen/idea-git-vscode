@@ -8,11 +8,13 @@ const { makeBlobUri } = require('./ui/blobProvider');
 const { openPushDialog } = require('./ui/pushDialog');
 const { openInteractiveRebaseDialog } = require('./ui/rebaseDialog');
 const { openPartialCommitDialog } = require('./ui/hunkDialog');
-const { getConfig, normalizeRel, shortSha } = require('./util');
+const { getConfig, normalizeRel, shortSha, isSameOrChildPath } = require('./util');
 const { DEFAULT_CL_ID } = require('./context');
 const { runGit } = require('./git/cli');
 const { openSelectionHistory } = require('./ui/selectionHistory');
 const { openCompareView } = require('./ui/compareView');
+const { getLocale } = require('./i18n');
+const shelfStore = require('./git/shelf');
 
 function registerAllCommands(extCtx, services) {
   const { ctx, commitPanel, branchesProvider, shelfProvider, sidebarLog, logManager, blame, output } = services;
@@ -41,14 +43,26 @@ function registerAllCommands(extCtx, services) {
     return picked ? picked.repo : null;
   };
 
+  const repoOwningFile = (fsPath) => {
+    if (!fsPath) return null;
+    let best = null;
+    for (const r of ctx.repos) {
+      if (isSameOrChildPath(r.root, fsPath) && (!best || r.root.length > best.root.length)) best = r;
+    }
+    return best;
+  };
+
   const resolveActiveFile = (arg) => {
     if (arg?.repoRoot && arg?.relPath) {
-      const repo = ctx.repos.find((r) => r.root === arg.repoRoot) || ctx.activeRepo;
-      return repo ? { repo, relPath: normalizeRel(arg.relPath), absPath: path.join(repo.root, arg.relPath) } : null;
+      const repo = ctx.repos.find((r) => r.root === arg.repoRoot);
+      if (!repo) return null;
+      const absPath = path.resolve(repo.root, arg.relPath);
+      if (!isSameOrChildPath(repo.root, absPath)) return null;
+      return { repo, relPath: normalizeRel(path.relative(repo.root, absPath)), absPath };
     }
     const uri = arg instanceof vscode.Uri ? arg : vscode.window.activeTextEditor?.document?.uri;
     if (!uri || uri.scheme !== 'file') return null;
-    const repo = ctx.repoForFile(uri.fsPath);
+    const repo = repoOwningFile(uri.fsPath);
     if (!repo) return null;
     return { repo, relPath: normalizeRel(path.relative(repo.root, uri.fsPath)), absPath: uri.fsPath };
   };
@@ -323,14 +337,24 @@ function registerAllCommands(extCtx, services) {
     await logManager.openTab(f.repo, '__ALL__', { paths: f.relPath });
   });
   reg('ideaGit.fileHistorySelection', async (arg) => {
+    const f = resolveActiveFile(arg);
+    if (!f) {
+      vscode.window.showWarningMessage(getLocale() === 'zh' ? '请在 Git 仓库内的文件中使用“显示选区历史”。' : 'Show History for Selection requires a file inside a Git repository.');
+      return;
+    }
     const ed = vscode.window.activeTextEditor;
-    if (!ed || ed.document.uri.scheme !== 'file') return;
-    const repo = ctx.repoForFile(ed.document.uri.fsPath);
-    if (!repo) return;
-    const rel = normalizeRel(path.relative(repo.root, ed.document.uri.fsPath));
+    const uri = arg instanceof vscode.Uri ? arg : ed?.document?.uri;
+    if (!uri || uri.scheme !== 'file') return;
+    if (path.resolve(uri.fsPath) !== path.resolve(f.absPath)) {
+      const target = await vscode.workspace.openTextDocument(uri);
+      const shown = await vscode.window.showTextDocument(target);
+      vscode.window.showInformationMessage(getLocale() === 'zh' ? '已在编辑器中打开目标文件，请重新选择代码行后再执行。' : 'Opened the target file — select the lines again to view their history.');
+      void shown;
+      return;
+    }
     const start = ed.selection.start.line + 1;
     const end = ed.selection.end.line + 1;
-    await openSelectionHistory(repo, rel, start, end);
+    await openSelectionHistory(f.repo, f.relPath, start, end);
   });
 
   reg('ideaGit.blameOptions', async () => {
@@ -784,7 +808,12 @@ function registerAllCommands(extCtx, services) {
     if (repo) await logManager.openTab(repo, '__ALL__');
   });
   reg('ideaGit.logFilterBranch', async (arg) => {
-    if (arg?.branch?.name) sidebarLog.setFilter({ branch: arg.branch.name });
+    const name = arg?.branch?.name;
+    if (!name) return;
+    const repo = arg?.repo || ctx.activeRepo || ctx.repos[0];
+    if (!repo) return;
+    ctx.setActiveRepo(repo);
+    sidebarLog.setFilter({ branch: `${repo.root}::${name}` });
   });
   reg('ideaGit.logSearch', async () => {
     const text = await vscode.window.showInputBox({ prompt: '搜索提交说明或提交 SHA', value: sidebarLog.filter.text });
@@ -938,9 +967,10 @@ function registerAllCommands(extCtx, services) {
   reg('ideaGit.stashPush', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
-    const msg = await vscode.window.showInputBox({ prompt: 'Shelve Changes — 输入描述（可选）' });
+    const f = resolveActiveFile(arg);
+    const msg = await vscode.window.showInputBox({ prompt: 'Stash Changes (Git Stash) — 输入描述（可选）' });
     if (msg === undefined) return;
-    await actions.stashPush(repo, msg);
+    await actions.stashPush(repo, msg, f ? [f.relPath] : []);
   });
   reg('ideaGit.stashFromBranch', (arg) => vscode.commands.executeCommand('ideaGit.stashPush', arg));
   reg('ideaGit.stashApply', async (arg) => {
@@ -963,15 +993,49 @@ function registerAllCommands(extCtx, services) {
   reg('ideaGit.unshelvePick', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
-    const list = repo.state.stashes || [];
-    if (!list.length) {
-      vscode.window.showInformationMessage('Shelf 为空。');
+    const shelfItems = shelfStore.readEntries(repo).map((entry) => ({
+      label: `$(archive) ${entry.name}`,
+      description: `Shelf · ${new Date(entry.createdAt).toISOString().slice(0, 10)}`,
+      kind: 'shelf',
+      entry,
+    }));
+    const stashItems = (repo.state.stashes || []).map((s) => ({
+      label: `$(git-stash) ${s.message || s.ref}`,
+      description: `Git Stash · ${s.ref}`,
+      kind: 'stash',
+      stash: s,
+    }));
+    const items = [...shelfItems, ...stashItems];
+    if (!items.length) {
+      vscode.window.showInformationMessage('Shelf 与 Stash 均为空。');
       return;
     }
-    const pick = await vscode.window.showQuickPick(list.map((s) => ({ label: s.message || s.ref, description: s.ref, stash: s })), { placeHolder: '选择要 Unshelve 的条目' });
+    const pick = await vscode.window.showQuickPick(items, { placeHolder: '选择要恢复的条目（Shelf = 补丁搁置，Stash = Git 标准暂存）' });
     if (!pick) return;
-    const mode = await vscode.window.showQuickPick(['Unshelve (保留 Shelf 条目)', 'Unshelve 并移除 Shelf 条目'], { placeHolder: pick.label });
-    if (mode) await actions.stashApply(repo, pick.stash.ref, mode.includes('移除'));
+    const mode = await vscode.window.showQuickPick(['Unshelve（保留条目）', 'Unshelve 并移除条目'], { placeHolder: pick.label });
+    if (!mode) return;
+    const remove = mode.includes('移除');
+    if (pick.kind === 'shelf') await shelfStore.unshelve(repo, pick.entry.id, remove);
+    else await actions.stashApply(repo, pick.stash.ref, remove);
+  });
+  reg('ideaGit.shelfUnshelve', async (arg) => {
+    if (!arg?.repo || !arg?.entry) return;
+    await shelfStore.unshelve(arg.repo, arg.entry.id, false);
+  });
+  reg('ideaGit.shelfUnshelveRemove', async (arg) => {
+    if (!arg?.repo || !arg?.entry) return;
+    await shelfStore.unshelve(arg.repo, arg.entry.id, true);
+  });
+  reg('ideaGit.shelfDrop', async (arg) => {
+    if (!arg?.repo || !arg?.entry) return;
+    const ok = await vscode.window.showWarningMessage(`删除 Shelf 条目 ${arg.entry.name}？`, { modal: true }, 'Delete');
+    if (ok === 'Delete') shelfStore.drop(arg.repo, arg.entry.id);
+  });
+  reg('ideaGit.shelfDiffFile', async (arg) => {
+    if (!arg?.repo || !arg?.entry || !arg?.file) return;
+    const patch = fs.readFileSync(path.join(shelfStore.shelfDir(arg.repo), arg.entry.patchName), 'utf8');
+    const doc = await vscode.workspace.openTextDocument({ content: patch, language: 'diff' });
+    await vscode.window.showTextDocument(doc, { preview: true });
   });
 
   reg('ideaGit.patchCreate', async (arg) => {

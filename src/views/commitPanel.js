@@ -592,7 +592,7 @@ const COMMIT_CLIENT_JS = `
   }
 
   function findModelFile(id) { for (const rec of VIEW.files.values()) if (rec.file.id === id) return rec.file; for (const g of state.model.groups) { const scan = nodes => { for (const n of nodes || []) { for (const f of n.files || []) if (f.id === id) return f; const hit = scan(n.children); if (hit) return hit; } }; const hit = scan(g.nodes); if (hit) return hit; for (const f of g.flatFiles || []) if (f.id === id) return f; } return null; }
-  function showGroupContextMenu(files, x, y) { showPopover([{label:'Commit Selected',onClick:()=>{state.checked=new Set(files.map(f=>f.id));paintChecks();if(msgEl)msgEl.focus()}},{label:t('ctxRollback'),onClick:()=>vscode.postMessage({type:'rollback',files})},{label:t('ctxShelve'),onClick:()=>vscode.postMessage({type:'shelve',files})},{label:t('ctxMoveChangelist'),onClick:()=>vscode.postMessage({type:'moveManyChangelist',files})},{label:t('newChangelist'),onClick:()=>vscode.postMessage({type:'newChangelist'})},{sep:true},{label:t('expandAll'),onClick:()=>{state.open.clear();render()}},{label:t('collapseAll'),onClick:()=>{for(const k of VIEW.nodes.keys())state.open.set(k,false);render()}}],x,y); }
+  function showGroupContextMenu(files, x, y) { showPopover([{label:t('ctxCommitSelected','Commit Selected'),onClick:()=>{state.checked=new Set(files.map(f=>f.id));paintChecks();if(msgEl)msgEl.focus()}},{label:t('ctxRollback'),onClick:()=>vscode.postMessage({type:'rollback',files})},{label:t('ctxShelve'),onClick:()=>vscode.postMessage({type:'shelve',files})},{label:t('ctxMoveChangelist'),onClick:()=>vscode.postMessage({type:'moveManyChangelist',files})},{label:t('newChangelist'),onClick:()=>vscode.postMessage({type:'newChangelist'})},{sep:true},{label:t('expandAll'),onClick:()=>{state.open.clear();render()}},{label:t('collapseAll'),onClick:()=>{for(const k of VIEW.nodes.keys())state.open.set(k,false);render()}}],x,y); }
   function closePopover() {
     if (popoverEl) { popoverEl.style.display = 'none'; popoverEl.innerHTML = ''; }
   }
@@ -658,8 +658,8 @@ const COMMIT_CLIENT_JS = `
       { label: t('optUnversioned'), checked: !!o.includeUntracked, onClick: () => toggle('includeUntracked') },
       { sep: true, label: t('secCommitOpts') },
       { label: t('optBeforeChecks'), checked: !!o.beforeCommitChecks, onClick: () => toggle('beforeCommitChecks') },
-      { label:'Reformat Code',checked:!!o.reformatCode,onClick:()=>toggle('reformatCode') },
-      { label:'Organize Imports',checked:!!o.organizeImports,onClick:()=>toggle('organizeImports') },
+      { label:t('optReformatCode','Reformat Code'),checked:!!o.reformatCode,onClick:()=>toggle('reformatCode') },
+      { label:t('optOrganizeImports','Organize Imports'),checked:!!o.organizeImports,onClick:()=>toggle('organizeImports') },
       { label: t('optRunHooks'), checked: !!o.runHooks, onClick: () => toggle('runHooks') },
       { label: t('optSignoff'), checked: !!o.signoff, onClick: () => toggle('signoff') },
       { label: t('optSetAuthor') + (o.author ? ' (' + o.author + ')' : ''), onClick: () => vscode.postMessage({ type: 'promptAuthor' }) },
@@ -738,7 +738,7 @@ const COMMIT_CLIENT_JS = `
   doc.addEventListener('click', () => closePopover());
   bindClick('tabCommit',()=>setTab('commit'));bindClick('tabShelf',()=>setTab('shelf'));
   function setTab(tab){state.activeTab=tab;doc.getElementById('commitContent').style.display=tab==='commit'?'flex':'none';doc.getElementById('shelfContent').style.display=tab==='shelf'?'flex':'none';doc.getElementById('tabCommit').classList.toggle('active',tab==='commit');doc.getElementById('tabShelf').classList.toggle('active',tab==='shelf');if(tab==='shelf')vscode.postMessage({type:'shelfList'})}
-  function renderShelf(entries){const el=doc.getElementById('shelfContent');el.innerHTML='';for(const entry of entries||[]){const row=doc.createElement('div');row.className='shelf-entry';const title=doc.createElement('div');title.textContent=entry.name+' · '+(entry.files||[]).length+' files';row.appendChild(title);for(const f of entry.files||[]){const file=doc.createElement('div');file.className='meta';file.textContent=f.status+' '+f.path;row.appendChild(file)}for(const action of ['Diff','Unshelve','Unshelve & Remove','Create Patch','Drop']){const b=doc.createElement('button');b.className='link-btn';b.textContent=action;b.onclick=()=>vscode.postMessage({type:'shelfAction',action,id:entry.id,repoRoot:entry.repoRoot});row.appendChild(b)}el.appendChild(row)}}
+  function renderShelf(entries){const el=doc.getElementById('shelfContent');el.innerHTML='';for(const entry of entries||[]){const row=doc.createElement('div');row.className='shelf-entry';const title=doc.createElement('div');title.textContent=entry.name+' · '+(entry.files||[]).length+' files';row.appendChild(title);for(const f of entry.files||[]){const file=doc.createElement('div');file.className='meta';file.textContent=f.status+' '+f.path;row.appendChild(file)}for(const action of [['Diff','shelfDiff'],['Unshelve','shelfUnshelve'],['Unshelve & Remove','shelfUnshelveRemove'],['Create Patch','shelfCreatePatch'],['Drop','shelfDrop']]){const b=doc.createElement('button');b.className='link-btn';b.textContent=t(action[1],action[0]);b.onclick=()=>vscode.postMessage({type:'shelfAction',action:action[0],id:entry.id,repoRoot:entry.repoRoot});row.appendChild(b)}el.appendChild(row)}}
   if(treeEl)treeEl.tabIndex=0;treeEl&&treeEl.addEventListener('keydown',e=>{const ids=[...VIEW.files.keys()];if(!ids.length)return;if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();state.focusedIndex=Math.max(0,Math.min(ids.length-1,state.focusedIndex+(e.key==='ArrowDown'?1:-1)));selectRow(ids[state.focusedIndex]);if(state.previewDiff)vscode.postMessage({type:'diff',file:VIEW.files.get(ids[state.focusedIndex]).file})}else if(e.key===' '){e.preventDefault();const id=state.selectedId||ids[0];state.checked.has(id)?state.checked.delete(id):state.checked.add(id);paintChecks()}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='d'){e.preventDefault();const rec=VIEW.files.get(state.selectedId);if(rec)vscode.postMessage({type:'diff',file:rec.file})}else if(e.key==='F4'){const rec=VIEW.files.get(state.selectedId);if(rec)vscode.postMessage({type:'open',file:rec.file})}else if((e.ctrlKey||e.metaKey)&&e.altKey&&e.key.toLowerCase()==='z'){e.preventDefault();const rec=VIEW.files.get(state.selectedId);if(rec)vscode.postMessage({type:'rollback',files:[rec.file]})}else if(e.key==='ArrowRight'||e.key==='ArrowLeft'){const wraps=treeEl.querySelectorAll('.node-wrap');for(const w of wraps){if(w.contains(VIEW.files.get(state.selectedId)?.row)){const key=w.querySelector('.nd')?.dataset.key;if(key){state.open.set(key,e.key==='ArrowRight');render()}break}}}});
 
   function onHostMessage(msg) {
@@ -855,6 +855,12 @@ class CommitPanelProvider {
         }));
       }
     }
+    if (!ids.length) {
+      vscode.window.showWarningMessage(getLocale() === 'zh'
+        ? '该文件未出现在提交列表中（可能尚未纳入版本控制或已被忽略）。'
+        : 'This file does not appear in the commit list (untracked or ignored).');
+      return;
+    }
     this._view.show(true);
     this.refresh(true);
     this._view.webview.postMessage({ type: 'focusFiles', ids });
@@ -942,8 +948,18 @@ class CommitPanelProvider {
   }
 
   async _handleMessage(msg) {
-    const repo = this.ctx.activeRepo || this.ctx.repos[0];
     if (!msg) return;
+    try {
+      await this._handleMessageInner(msg);
+    } catch (err) {
+      vscode.window.showErrorMessage(getLocale() === 'zh'
+        ? `IDEA Git 操作失败：${err?.message || err}`
+        : `IDEA Git operation failed: ${err?.message || err}`);
+    }
+  }
+
+  async _handleMessageInner(msg) {
+    const repo = this.ctx.activeRepo || this.ctx.repos[0];
 
     if (msg.type === 'draft') { this._draft = msg.text || ''; return; }
     if (msg.type === 'refresh') { await this.ctx.refreshAll(); this.refresh(true); return; }
@@ -1046,11 +1062,44 @@ class CommitPanelProvider {
     if (msg.type === 'shelve' && msg.files?.length) {
       const name = await vscode.window.showInputBox({ prompt: 'Shelf 名称（可选）', value: `Shelved ${msg.files.length} files` });
       if (name === undefined) return;
-      for (const [r, paths] of groupByRepo(this.ctx, msg.files)) await shelf.shelve(r, name, paths, true);
+      for (const [r, paths] of groupByRepo(this.ctx, msg.files)) {
+        const entry = await shelf.shelve(r, name, paths, true, {
+          confirm: async (affected) => {
+            const answer = await vscode.window.showWarningMessage(
+              `Shelve ${affected.length} file(s) from ${r.name}?\n${affected.slice(0, 10).join('\n')}${affected.length > 10 ? '\n…' : ''}`,
+              { modal: true },
+              'Shelve'
+            );
+            return answer === 'Shelve';
+          },
+        });
+        if (!entry) return;
+      }
       return;
     }
     if (msg.type === 'shelfList') { const entries=[]; for(const r of this.ctx.repos){for(const e of shelf.readEntries(r))entries.push({...e,repoRoot:r.root,files:await shelf.files(r,e.id)})}this._view.webview.postMessage({type:'shelfEntries',entries});return; }
-    if (msg.type === 'shelfAction') { const r=this.ctx.repos.find(x=>x.root===msg.repoRoot);if(!r)return;if(msg.action==='Diff'){const entry=shelf.readEntries(r).find(e=>e.id===msg.id);if(entry){const text=fs.readFileSync(path.join(shelf.shelfDir(r),entry.patchName),'utf8');const doc=await vscode.workspace.openTextDocument({content:text,language:'diff'});await vscode.window.showTextDocument(doc,{preview:true})}}else if(msg.action==='Drop')shelf.drop(r,msg.id);else if(msg.action==='Unshelve')await shelf.unshelve(r,msg.id,false);else if(msg.action==='Unshelve & Remove')await shelf.unshelve(r,msg.id,true);else {const entry=shelf.readEntries(r).find(e=>e.id===msg.id);const uri=await vscode.window.showSaveDialog({defaultUri:vscode.Uri.file(path.join(r.root,(entry?.name||'shelf')+'.patch'))});if(uri&&entry)fs.copyFileSync(path.join(shelf.shelfDir(r),entry.patchName),uri.fsPath)}this._handleMessage({type:'shelfList'});return; }
+    if (msg.type === 'shelfAction') {
+      const r = this.ctx.repos.find(x => x.root === msg.repoRoot);
+      if (!r) return;
+      const entry = shelf.readEntries(r).find(e => e.id === msg.id);
+      if (!entry) { vscode.window.showWarningMessage('Shelf entry not found.'); return; }
+      if (msg.action === 'Diff') {
+        const text = fs.readFileSync(path.join(shelf.shelfDir(r), entry.patchName), 'utf8');
+        const doc = await vscode.workspace.openTextDocument({ content: text, language: 'diff' });
+        await vscode.window.showTextDocument(doc, { preview: true });
+      } else if (msg.action === 'Unshelve') {
+        await shelf.unshelve(r, msg.id, false);
+      } else if (msg.action === 'Unshelve & Remove') {
+        await shelf.unshelve(r, msg.id, true);
+      } else if (msg.action === 'Create Patch') {
+        const uri = await vscode.window.showSaveDialog({ defaultUri: vscode.Uri.file(path.join(r.root, `${entry.name}.patch`)) });
+        if (uri) fs.copyFileSync(path.join(shelf.shelfDir(r), entry.patchName), uri.fsPath);
+      } else if (msg.action === 'Drop') {
+        shelf.drop(r, msg.id);
+      }
+      this._handleMessage({ type: 'shelfList' });
+      return;
+    }
     if (msg.type === 'moveManyChangelist' && msg.files?.length) {const lists=this.ctx.getChangelists().lists;const pick=await vscode.window.showQuickPick(lists.map(l=>({label:l.name,id:l.id})));if(pick){for(const [r,paths]of groupByRepo(this.ctx,msg.files))this.ctx.moveFilesToChangelist(r.root,paths,pick.id);this.refresh(true)}return; }
     if (msg.type === 'createPatch' && msg.files?.length) {
       await vscode.commands.executeCommand('ideaGit.patchCreate', { files: msg.files });
@@ -1111,11 +1160,12 @@ class CommitPanelProvider {
     }
 
     try {
-      for (const file of files) {
-        const uri = vscode.Uri.file(path.join(file.repoRoot, file.relPath));
-        if (this._opts.reformatCode) { const edits=await vscode.commands.executeCommand('vscode.executeFormatDocumentProvider',uri,{insertSpaces:true,tabSize:2});if(edits?.length){const edit=new vscode.WorkspaceEdit();edit.set(uri,edits);await vscode.workspace.applyEdit(edit)} }
-        if (this._opts.organizeImports) { await vscode.window.showTextDocument(uri,{preview:false});await vscode.commands.executeCommand('editor.action.organizeImports'); }
-        const doc=await vscode.workspace.openTextDocument(uri);if(doc.isDirty)await doc.save();
+      if (this._opts.reformatCode || this._opts.organizeImports) {
+        const targets = files.map((f) => vscode.Uri.file(path.join(f.repoRoot, f.relPath)));
+        await vscode.commands.executeCommand('editor.action.formatDocument.batch', { uris: targets });
+        if (this._opts.organizeImports) {
+          await vscode.commands.executeCommand('editor.action.organizeImports.batch', { uris: targets });
+        }
       }
       if (this._opts.stagingArea) {
         const r = this.ctx.activeRepo || this.ctx.repos[0];

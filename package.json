@@ -638,6 +638,22 @@
       {
         "command": "ideaGit.blameOptions",
         "title": "%cmd.ideaGit.blameOptions%"
+      },
+      {
+        "command": "ideaGit.shelfUnshelve",
+        "title": "%cmd.ideaGit.shelfUnshelve%"
+      },
+      {
+        "command": "ideaGit.shelfUnshelveRemove",
+        "title": "%cmd.ideaGit.shelfUnshelveRemove%"
+      },
+      {
+        "command": "ideaGit.shelfDrop",
+        "title": "%cmd.ideaGit.shelfDrop%"
+      },
+      {
+        "command": "ideaGit.shelfDiffFile",
+        "title": "%cmd.ideaGit.shelfDiffFile%"
       }
     ],
     "keybindings": [
@@ -717,13 +733,13 @@
         "command": "ideaGit.stage",
         "key": "ctrl+alt+a",
         "mac": "cmd+alt+a",
-        "when": "ideaGit.repository"
+        "when": "config.ideaGit.useIdeaKeybindings && ideaGit.repository"
       },
       {
         "command": "ideaGit.rollbackFile",
         "key": "ctrl+alt+z",
         "mac": "cmd+alt+z",
-        "when": "ideaGit.repository"
+        "when": "config.ideaGit.useIdeaKeybindings && ideaGit.repository && editorTextFocus"
       }
     ],
     "menus": {
@@ -1041,121 +1057,174 @@
           "command": "ideaGit.stashDrop",
           "when": "view == ideaGit.shelf && viewItem == ideaGit.stash",
           "group": "2_stash@1"
+        },
+        {
+          "command": "ideaGit.shelfUnshelve",
+          "when": "view == ideaGit.shelf && viewItem == ideaGit.shelfEntry",
+          "group": "1_shelf@1"
+        },
+        {
+          "command": "ideaGit.shelfUnshelveRemove",
+          "when": "view == ideaGit.shelf && viewItem == ideaGit.shelfEntry",
+          "group": "1_shelf@2"
+        },
+        {
+          "command": "ideaGit.shelfDiffFile",
+          "when": "view == ideaGit.shelf && viewItem == ideaGit.shelfEntry",
+          "group": "1_shelf@3"
+        },
+        {
+          "command": "ideaGit.shelfDrop",
+          "when": "view == ideaGit.shelf && viewItem == ideaGit.shelfEntry",
+          "group": "2_shelf@1"
         }
       ],
       "editor/context": [
         {
           "submenu": "ideaGit.fileMenu",
           "group": "ideaGit@1",
-          "when": "ideaGit.repository"
+          "when": "resourceScheme == file && ideaGit.repository"
         }
       ],
       "ideaGit.fileMenu": [
         {
           "command": "ideaGit.commitFile",
-          "group": "1_git@1"
+          "group": "1_git@1",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.stage",
-          "group": "1_git@2"
+          "group": "1_git@2",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.annotateFile",
-          "group": "2_git@1"
+          "group": "2_git@1",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.diffHead",
-          "group": "2_git@2"
+          "group": "2_git@2",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.diffWithRevision",
-          "group": "2_git@3"
+          "group": "2_git@3",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.compareWithBranchOrTag",
-          "group": "2_git@4"
+          "group": "2_git@4",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.fileHistory",
-          "group": "2_git@5"
+          "group": "2_git@5",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.fileHistorySelection",
-          "group": "2_git@6"
+          "group": "2_git@6",
+          "when": "editorTextFocus && resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.showCurrentRevision",
-          "group": "2_git@7"
+          "group": "2_git@7",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.rollbackFile",
-          "group": "2_git@8"
+          "group": "2_git@8",
+          "when": "resourceScheme == file && ideaGit.repository"
+        },
+        {
+          "command": "ideaGit.blameToggle",
+          "group": "2_git@9",
+          "when": "resourceScheme == file && ideaGit.repository"
+        },
+        {
+          "command": "ideaGit.commitPartial",
+          "group": "2_git@10",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.pushDialog",
-          "group": "3_git@1"
+          "group": "3_git@1",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.pullDialog",
-          "group": "3_git@2"
+          "group": "3_git@2",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.fetch",
-          "group": "3_git@3"
+          "group": "3_git@3",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.branchMerge",
-          "group": "4_git@1"
+          "group": "4_git@1",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.branchRebase",
-          "group": "4_git@2"
+          "group": "4_git@2",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.branchesPopup",
-          "group": "5_git@1"
+          "group": "5_git@1",
+          "when": "false"
         },
         {
           "command": "ideaGit.branchCreate",
-          "group": "5_git@2"
+          "group": "5_git@2",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.tagCreate",
-          "group": "5_git@3"
+          "group": "5_git@3",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.resetHeadDialog",
-          "group": "5_git@4"
+          "group": "5_git@4",
+          "when": "false"
         },
         {
           "command": "ideaGit.stashPush",
-          "group": "6_git@1"
+          "group": "6_git@1",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.unshelvePick",
-          "group": "6_git@2"
+          "group": "6_git@2",
+          "when": "resourceScheme == file && ideaGit.repository"
         },
         {
           "command": "ideaGit.remotesManage",
-          "group": "7_git@1"
+          "group": "7_git@1",
+          "when": "false"
         },
         {
           "command": "ideaGit.cloneRepo",
-          "group": "7_git@2"
+          "group": "7_git@2",
+          "when": "false"
         }
       ],
       "explorer/context": [
         {
           "submenu": "ideaGit.fileMenu",
           "group": "ideaGit@1",
-          "when": "ideaGit.repository"
+          "when": "resourceScheme == file && ideaGit.repository"
         }
       ],
       "editor/title/context": [
         {
           "submenu": "ideaGit.fileMenu",
           "group": "ideaGit@1",
-          "when": "ideaGit.repository"
+          "when": "resourceScheme == file && ideaGit.repository"
         }
       ]
     },
@@ -1318,7 +1387,7 @@
     "submenus": [
       {
         "id": "ideaGit.fileMenu",
-        "label": "Git"
+        "label": "%submenu.git.label%"
       }
     ]
   },

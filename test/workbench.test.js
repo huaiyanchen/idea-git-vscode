@@ -13,7 +13,9 @@ test('v1.1 panel, Git submenu and all context mounts are contributed', () => {
   assert.equal(pkg.version, '1.1.0');
   assert.ok(pkg.contributes.viewsContainers.panel.some(x => x.id === 'ideaGitPanel'));
   assert.ok(pkg.contributes.views.ideaGitPanel.some(x => x.id === 'ideaGit.panelLog' && x.type === 'webview'));
-  assert.ok(pkg.contributes.submenus.some(x => x.id === 'ideaGit.fileMenu' && x.label === 'Git'));
+  assert.ok(pkg.contributes.submenus.some(x => x.id === 'ideaGit.fileMenu' && x.label === '%submenu.git.label%'));
+  assert.ok(require('../package.nls.json')['submenu.git.label']);
+  assert.ok(require('../package.nls.zh-cn.json')['submenu.git.label']);
   for (const menu of ['editor/context', 'explorer/context', 'editor/title/context']) assert.ok(pkg.contributes.menus[menu].some(x => x.submenu === 'ideaGit.fileMenu'));
 });
 

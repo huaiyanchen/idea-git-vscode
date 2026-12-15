@@ -18,3 +18,6 @@
 - Integrate VS Code diagnostics and optional formatting/import organization into Before-Commit checks.
 - Add branch/version comparison views, file-scoped revert, age/author Blame heatmaps and enhanced native merge-conflict actions.
 - Restore full Log history-editing, file actions, path copy and keyboard navigation after the multi-repository rewrite.
+- Fix the Log panel inline script (stray template marker, single VS Code API instance), route branch/commit actions to the owning repository, and add request-sequence guards plus incremental paging.
+- Unify the Shelf tree on the patch-based shelf store (`.git/idea-shelf/`) while keeping standard `git stash` entries visible under a separate group.
+- Parse selection history with a NUL-separated format and only open the panel after the Git command succeeds.

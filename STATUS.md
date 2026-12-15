@@ -45,9 +45,17 @@
 - P1 完成：Commit/Shelf 双 Tab、`.git/idea-shelf/` 补丁存储、节点上下文菜单、键盘与预览 Diff、Popover 防溢出、原生诊断检查。
 - P2 完成：Compare with Current / Compare Versions 专用视图与 Swap Branches、单文件 Revert Selected Changes、Blame Age/Author Heatmap 与 -w/-M/-C、原生 Merge Editor 与逐文件 Yours/Theirs。
 - Log 回归：恢复历史编辑、Squash/Rebase、Reset、文件 Cherry-Pick/Get/History、复制路径、详情双时间与键盘导航。
-- `test/workbench.test.js` 新增清单/菜单/NLS、多仓模型、目录树、提交图与 Commit 模型测试；当前共 21 项。
+- `test/workbench.test.js` / `test/review.test.js` / `test/p2.test.js` 覆盖清单、NLS 键集一致性、命令注册集合、多仓模型、目录树、提交图、对比模型、Shelf 存储与选区历史解析；当前共 34 项。
 
-## 5. 后续可选增强清单
+## 5. 复核修复记录（第二轮）
+
+- 修复 Log 面板内联脚本多余 `+` 与重复 `acquireVsCodeApi`，分栏拖拽与宽度持久化恢复生效。
+- 选区历史改用 `\x00` 分隔解析，先执行 Git 再开面板；Shelf 改用 `git add -N` 生成标准补丁并区分新增/修改。
+- Log 服务端增加请求序号保护与 hasMore 终止标记，分页改为增量追加；多仓库动作按 repoRoot 路由。
+- 侧边栏 Log 回到单仓口径并恢复 `ideaGit.logFiltered` 与筛选摘要；分支树补齐 ahead/behind/gone。
+- Shelf 视图与 unshelvePick 统一读补丁搁置，标准 git stash 单列一组；菜单 when 条件与快捷键补齐 IDEA 约定。
+
+## 6. 后续可选增强清单
 
 1. **扩展自动化测试覆盖**：目前已有清单冒烟与解析器/缓存单元测试（11 项），后续可补充真实临时仓库的 `git` 写操作测试（`actions.js`）以及 Commit / Log 面板假 DOM 交互测试。
 2. **历史归档资料**：早期未随 VSIX 打包的参考截图与过程笔记（`docs/idea-vcs-features.md`、`docs/reference/`、`research/screenshots/`、`SESSION.md`）按需补录即可，不影响开发与发布。

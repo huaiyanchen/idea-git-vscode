@@ -1,6 +1,7 @@
 'use strict';
 
 const vscode = require('vscode');
+const shelfStore = require('../git/shelf');
 const { relativeTime } = require('../util');
 
 class ShelfTreeProvider {
@@ -22,11 +23,9 @@ class ShelfTreeProvider {
     if (!this.ctx.repos.length) return [];
 
     if (!element) {
-      if (this.ctx.repos.length === 1) {
-        return this._stashItems(this.ctx.repos[0]);
-      }
+      if (this.ctx.repos.length === 1) return this._shelfItems(this.ctx.repos[0]);
       return this.ctx.repos.map((repo) => {
-        const count = (repo.state.stashes || []).length;
+        const count = shelfStore.readEntries(repo).length;
         const item = new vscode.TreeItem(`${repo.name} (${count})`, vscode.TreeItemCollapsibleState.Expanded);
         item.kind = 'repo';
         item.repo = repo;
@@ -36,7 +35,25 @@ class ShelfTreeProvider {
     }
 
     if (element.kind === 'repo') {
-      return this._stashItems(element.repo);
+      const stashes = new vscode.TreeItem('Git Stashes (git stash)', vscode.TreeItemCollapsibleState.Collapsed);
+      stashes.kind = 'stashes';
+      stashes.repo = element.repo;
+      stashes.iconPath = new vscode.ThemeIcon('git-stash');
+      return [...this._shelfItems(element.repo), stashes];
+    }
+
+    if (element.kind === 'stashes') {
+      return (element.repo.state.stashes || []).map((st) => {
+        const item = new vscode.TreeItem(st.message || st.ref, vscode.TreeItemCollapsibleState.Collapsed);
+        item.description = st.ref;
+        item.tooltip = `${st.ref}\n${st.message}\n${st.date}`;
+        item.iconPath = new vscode.ThemeIcon('git-stash');
+        item.contextValue = 'ideaGit.stash';
+        item.kind = 'stash';
+        item.repo = element.repo;
+        item.stash = st;
+        return item;
+      });
     }
 
     if (element.kind === 'stash') {
@@ -51,8 +68,27 @@ class ShelfTreeProvider {
         item.file = f;
         item.command = {
           command: 'ideaGit.diffStashFile',
-          title: 'Show Shelf File Diff',
+          title: 'Show Stash File Diff',
           arguments: [{ repo: element.repo, stash: element.stash, file: f }],
+        };
+        return item;
+      });
+    }
+
+    if (element.kind === 'shelf') {
+      const files = await shelfStore.files(element.repo, element.entry.id);
+      return files.map((f) => {
+        const item = new vscode.TreeItem(f.path, vscode.TreeItemCollapsibleState.None);
+        item.description = f.status;
+        item.iconPath = new vscode.ThemeIcon('file');
+        item.contextValue = 'ideaGit.shelfFile';
+        item.repo = element.repo;
+        item.entry = element.entry;
+        item.file = f;
+        item.command = {
+          command: 'ideaGit.shelfDiffFile',
+          title: 'Show Shelf File Diff',
+          arguments: [{ repo: element.repo, entry: element.entry, file: f }],
         };
         return item;
       });
@@ -60,21 +96,19 @@ class ShelfTreeProvider {
     return [];
   }
 
-  _stashItems(repo) {
-    return (repo.state.stashes || []).map((st) => {
-      const item = new vscode.TreeItem(st.message || st.ref, vscode.TreeItemCollapsibleState.Collapsed);
-      item.description = `${st.ref} · ${relativeTime(st.date)}`;
-      item.tooltip = `${st.ref}\n${st.message}\n${st.date}`;
+  _shelfItems(repo) {
+    return shelfStore.readEntries(repo).map((entry) => {
+      const item = new vscode.TreeItem(entry.name, vscode.TreeItemCollapsibleState.Collapsed);
+      item.description = `${new Date(entry.createdAt).toISOString().slice(0, 10)}`;
+      item.tooltip = `${entry.name}\n${entry.createdAt}\n${(entry.paths || []).length} file(s)`;
       item.iconPath = new vscode.ThemeIcon('archive');
-      item.contextValue = 'ideaGit.stash';
-      item.kind = 'stash';
+      item.contextValue = 'ideaGit.shelfEntry';
+      item.kind = 'shelf';
       item.repo = repo;
-      item.stash = st;
+      item.entry = entry;
       return item;
     });
   }
 }
 
-module.exports = {
-  ShelfTreeProvider,
-};
+module.exports = { ShelfTreeProvider };

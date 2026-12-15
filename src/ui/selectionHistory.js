@@ -4,19 +4,61 @@ const vscode = require('vscode');
 const { getNonce, shortSha } = require('../util');
 const { runGit } = require('../git/cli');
 
+const SEP = '\x00';
+const FIELD = '\x1f';
+
 function escapeHtml(text) {
   return String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+/**
+ * Parse `git log --format=%x00%H%x1f%an%x1f%aI%x1f%s -L<start>,<end>:<path>` output.
+ * Each commit block starts with the NUL separator, then the header fields, then the diff.
+ */
+function parseSelectionHistory(stdout) {
+  const commits = [];
+  const blocks = String(stdout || '').split(SEP);
+  for (const block of blocks) {
+    if (!block.trim()) continue;
+    const lines = block.split('\n');
+    const header = lines.shift() || '';
+    const parts = header.split(FIELD);
+    const sha = (parts[0] || '').trim();
+    if (!/^[0-9a-f]{7,40}$/i.test(sha)) continue;
+    commits.push({
+      id: commits.length,
+      sha,
+      author: parts[1] || '',
+      date: parts[2] || '',
+      subject: parts.slice(3).join(FIELD),
+      diff: lines.join('\n'),
+    });
+  }
+  return commits;
+}
+
 async function openSelectionHistory(repo, relPath, start, end) {
-  const panel = vscode.window.createWebviewPanel('ideaGit.selectionHistory', `History for Selection — ${relPath}:${start}-${end}`, vscode.ViewColumn.Active, { enableScripts: true });
-  const res = await runGit(repo.root, ['log', '--format=%H%x1f%an%x1f%aI%x1f%s', `-L${start},${end}:${relPath}`]);
-  const chunks = res.stdout.split(/^commit /m).filter((x) => x.trim());
-  const commits = chunks.map((chunk, index) => {
-    const [header, ...diff] = chunk.split('\ndiff --git');
-    const parts = header.trim().split('\n')[0].split('\x1f');
-    return { id: index, sha: parts[0] || '', author: parts[1] || '', date: parts[2] || '', subject: parts.slice(3).join('\x1f'), diff: diff.length ? `diff --git${diff.join('\ndiff --git')}` : '' };
-  });
+  const res = await runGit(
+    repo.root,
+    ['log', `--format=%x00%H${FIELD}%an${FIELD}%aI${FIELD}%s`, `-L${start},${end}:${relPath}`],
+    { allowNonZero: true }
+  );
+  if (res.code !== 0) {
+    vscode.window.showErrorMessage(`IDEA Git: unable to read selection history for ${relPath} (${res.stderr.trim() || 'git log failed'}).`);
+    return;
+  }
+  const commits = parseSelectionHistory(res.stdout);
+  if (!commits.length) {
+    vscode.window.showInformationMessage('IDEA Git: no history for the selected lines.');
+    return;
+  }
+
+  const panel = vscode.window.createWebviewPanel(
+    'ideaGit.selectionHistory',
+    `History for Selection — ${relPath}:${start}-${end}`,
+    vscode.ViewColumn.Active,
+    { enableScripts: true }
+  );
   const nonce = getNonce();
   const data = JSON.stringify(commits).replace(/</g, '\\u003c');
   panel.webview.html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'"><style>
@@ -27,4 +69,4 @@ async function openSelectionHistory(repo, relPath, start, end) {
   </script></body></html>`;
 }
 
-module.exports = { openSelectionHistory, escapeHtml };
+module.exports = { openSelectionHistory, escapeHtml, parseSelectionHistory };
