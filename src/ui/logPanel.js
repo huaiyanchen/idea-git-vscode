@@ -6,6 +6,27 @@ const { getMessages, getLocale } = require('../i18n');
 const { getNonce, shortSha, formatDate } = require('../util');
 const { tabKey, smartDate, aggregateRefs, buildDirectoryTree, computeGraph } = require('./logModel');
 const LANE_COLORS = ['#4ea1ff','#62c554','#c678dd','#e5c07b','#e06c75','#56b6c2','#d19a66','#98c379'];
+// The CSS column defaults and the persisted panel widths must agree, so both
+// read the same constants.
+const DEFAULT_LEFT_WIDTH = 210;
+const DEFAULT_RIGHT_WIDTH = 320;
+const COMPACT_RIGHT_WIDTH = 250;
+// How many commits a single log page holds.
+const LOG_PAGE_SIZE = 200;
+// Clicking a commit row starts several git processes; coalesce the clicks.
+const SELECT_DEBOUNCE_MS = 130;
+
+/**
+ * Key used to merge the authors of several repositories. Authors without an
+ * e-mail address fall back to their name so that they do not overwrite each
+ * other.
+ */
+function authorKey(author) {
+  const email = String((author && author.email) || '').trim();
+  if (email) return `email:${email.toLowerCase()}`;
+  const name = String((author && author.name) || '').trim();
+  return name ? `name:${name.toLowerCase()}` : '';
+}
 
 function buildGraphSvg(layout) {
   const height = 22, width = Math.max(16, layout.lanes * 12 + 8), cy = 11;
@@ -35,6 +56,7 @@ const LOG_CLIENT_JS = String.raw`
     i18n: {}, commits: [], branchGroups: [], repoRoots: [],
     filter: { text: '', regex: false, matchCase: false, noMerges: false, branch: '__ALL__', author: '', since: '', until: '', paths: '' },
     selectedShas: [], activeSha: '', showLongEdges: false, loading: false, hasMore: true,
+    selectTimer: null, pathTimer: null, searchTimer: null,
   };
   const t = (k, f) => (state.i18n && state.i18n[k]) || f || k;
 
@@ -47,16 +69,25 @@ const LOG_CLIENT_JS = String.raw`
 
   function closePop() { if (popoverEl) { popoverEl.style.display = 'none'; popoverEl.innerHTML = ''; } }
 
-  function openPop(items, x, y, anchorRect = null) {
+  function openPop(items, x, y, anchorRect = null, options = {}) {
     if (!popoverEl) return;
     popoverEl.innerHTML = '';
-    if (items.length > 8) {
+    // Clicks inside the popup (the search field in particular) must not close
+    // it: the document level handler closes the popup on every other click.
+    popoverEl.onclick = (e) => { e.stopPropagation(); };
+    const showSearch = options.forceSearch || options.input || items.length > 8;
+    if (showSearch) {
       const search = doc.createElement('input');
-      search.placeholder = t('logSearchPlaceholder', 'Text or hash…');
-      search.oninput = () => {
-        const q = search.value.toLowerCase();
-        for (const el of popoverEl.querySelectorAll('.pop-item')) el.style.display = el.textContent.toLowerCase().includes(q) ? 'block' : 'none';
-      };
+      search.placeholder = options.placeholder || t('logSearchPlaceholder', 'Text or hash…');
+      if (options.input) {
+        search.value = options.value || '';
+        search.oninput = () => { if (options.onInput) options.onInput(search.value); };
+      } else {
+        search.oninput = () => {
+          const q = search.value.toLowerCase();
+          for (const el of popoverEl.querySelectorAll('.pop-item')) el.style.display = el.textContent.toLowerCase().includes(q) ? 'block' : 'none';
+        };
+      }
       popoverEl.appendChild(search);
     }
     for (const it of items) {
@@ -150,7 +181,7 @@ const LOG_CLIENT_JS = String.raw`
       { label: t('ctxCheckoutRebase', 'Checkout and Rebase'), onClick: () => act('ideaGit.branchCheckoutAndRebase') },
       { label: t('ctxNewBranchFromBr', 'New Branch from ') + b.name, onClick: () => act('ideaGit.branchCreate') },
       { label: t('ctxMergeCurrent', 'Merge into Current'), onClick: () => act('ideaGit.branchMerge') },
-      { label: t('ctxRebaseOnto', 'Rebase onto '), onClick: () => act('ideaGit.branchRebase') },
+      { label: t('ctxRebaseOnto', 'Rebase onto ') + b.name, onClick: () => act('ideaGit.branchRebase') },
       { label: t('ctxUpdateFF', 'Update'), onClick: () => act('ideaGit.branchUpdate') },
       { label: t('ctxCompareCurrent', 'Compare with Current'), onClick: () => act('ideaGit.branchCompare') },
       { label: t('ctxDiffWT', 'Diff Working Tree'), onClick: () => act('ideaGit.branchDiffWorkingTree') },
@@ -158,7 +189,7 @@ const LOG_CLIENT_JS = String.raw`
       { label: t('ctxRename', 'Rename'), onClick: () => act('ideaGit.branchRename') },
       { label: t('ctxDelete', 'Delete'), onClick: () => act('ideaGit.branchDelete') },
       { label: t('ctxCopyBranchName', 'Copy Branch Name'), onClick: () => act('ideaGit.branchCopyName') },
-    ], x, y);
+    ], x, y, null, { placeholder: t('logBranchFilterPlaceholder', 'Filter branches…') });
   }
 
   function selectCommit(c, e) {
@@ -174,7 +205,22 @@ const LOG_CLIENT_JS = String.raw`
     }
     state.activeSha = id;
     paintSelection();
-    vscode.postMessage({ type: 'selectCommit', sha: c.sha, repoRoot: c.repoRoot, shas: state.selectedShas });
+    scheduleSelect(c);
+  }
+
+  // Selecting a commit starts several git processes (the file list, the commit
+  // body, the branches that contain the commit, ...). Rapid clicks are
+  // coalesced so that only the last selection is resolved.
+  function scheduleSelect(c) {
+    const payload = {
+      type: 'selectCommit', sha: c.sha, repoRoot: c.repoRoot,
+      shas: state.selectedShas.slice(), commit: c,
+    };
+    if (state.selectTimer) clearTimeout(state.selectTimer);
+    state.selectTimer = setTimeout(() => {
+      state.selectTimer = null;
+      vscode.postMessage(payload);
+    }, ${SELECT_DEBOUNCE_MS});
   }
 
   function paintSelection() {
@@ -330,7 +376,7 @@ const LOG_CLIENT_JS = String.raw`
         items.push({ label: gTitle(b) + ' ' + b.name + ' (' + b.repoName + ')', onClick: () => { state.filter.branch = b.filterVal; emitFilter(); renderBranches(); } });
       }
     }
-    openPop(items, e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+    openPop(items, e.clientX, e.clientY, e.currentTarget.getBoundingClientRect(), { placeholder: t('logBranchFilterPlaceholder', 'Filter branches…') });
   });
   function gTitle(b) { return b.kind === 'tag' ? 'Tag' : b.kind === 'remote' ? 'Remote' : 'Branch'; }
   bind('clearBranch', (e) => { e.stopPropagation(); state.filter.branch = '__ALL__'; emitFilter(); renderBranches(); });
@@ -342,7 +388,18 @@ const LOG_CLIENT_JS = String.raw`
     if (shas.length) vscode.postMessage({ type: 'copyPaths', shas });
   });
   bind('pillUser', () => vscode.postMessage({ type: 'requestAuthors' }));
-  bind('pillPath', () => vscode.postMessage({ type: 'promptPath' }));
+  bind('pillPath', (e) => {
+    e.stopPropagation();
+    openPop([], e.clientX, e.clientY, e.currentTarget.getBoundingClientRect(), {
+      input: true,
+      placeholder: t('logPathSearchPlaceholder', 'Filter paths…'),
+      value: state.filter.paths,
+      onInput: (value) => {
+        clearTimeout(state.pathTimer);
+        state.pathTimer = setTimeout(() => { state.filter.paths = value.trim(); emitFilter(); }, 300);
+      },
+    });
+  });
   bind('pillDate', (e) => {
     e.stopPropagation();
     const today = new Date().toISOString().slice(0, 10);
@@ -353,7 +410,7 @@ const LOG_CLIENT_JS = String.raw`
       { label: t('logDate30d', 'Last 30 Days'), onClick: () => { state.filter.since = ago(30); state.filter.until = ''; emitFilter(); } },
       { label: t('logDate1y', 'Last 1 Year'), onClick: () => { state.filter.since = ago(365); state.filter.until = ''; emitFilter(); } },
       { label: t('logDateClear', 'Clear Date'), onClick: () => { state.filter.since = ''; state.filter.until = ''; emitFilter(); } },
-    ], e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+    ], e.clientX, e.clientY, e.currentTarget.getBoundingClientRect(), { placeholder: t('logDateSearchPlaceholder', 'Filter dates…'), forceSearch: true });
   });
   bind('btnClear', () => {
     state.filter = { text: '', regex: false, matchCase: false, noMerges: false, branch: '__ALL__', author: '', since: '', until: '', paths: '' };
@@ -409,7 +466,7 @@ const LOG_CLIENT_JS = String.raw`
       openPop([
         { label: t('logAllAuthors', 'All Authors'), onClick: () => { state.filter.author = ''; emitFilter(); } },
         ...(msg.authors || []).map(a => ({ label: a.name + ' (' + a.count + ')', onClick: () => { state.filter.author = a.name; emitFilter(); } })),
-      ], 0, 0, doc.getElementById('pillUser').getBoundingClientRect());
+      ], 0, 0, doc.getElementById('pillUser').getBoundingClientRect(), { placeholder: t('logAuthorSearchPlaceholder', 'Filter authors…'), forceSearch: true });
     } else if (msg.type === 'setPath') {
       state.filter.paths = msg.paths; emitFilter();
     }
@@ -417,20 +474,20 @@ const LOG_CLIENT_JS = String.raw`
 
   if (typeof window !== 'undefined') window.addEventListener('message', (e) => onHostMessage(e.data));
   renderDetails(null);
-  return { state, onHostMessage, renderCommits, renderBranches, selectCommit, openPop, showCommitMenu };
+  return { state, onHostMessage, renderCommits, renderBranches, selectCommit, openPop, showCommitMenu, showBranchMenu };
 })`;
 
 function renderLogHtml(nonce, compact = false, widths = null) {
   const m=getMessages();
   return `<!DOCTYPE html><html lang="${getLocale()==='zh'?'zh-CN':'en'}"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'"><style>
-  *{box-sizing:border-box}html,body{margin:0;height:100%;font:12px var(--vscode-font-family);color:var(--vscode-foreground);background:var(--vscode-editor-background);overflow:hidden}.root{height:100%;display:flex;flex-direction:column}.bar{display:flex;gap:5px;align-items:center;padding:5px 8px;border-bottom:1px solid var(--vscode-panel-border)}input{background:var(--vscode-input-background);color:var(--vscode-input-foreground);border:1px solid var(--vscode-input-border);outline:none}.pill,.tog{background:transparent;border:0;color:var(--vscode-descriptionForeground);cursor:pointer;padding:3px 5px}.pill:hover{background:var(--vscode-toolbar-hoverBackground)}.tog.on{color:var(--vscode-focusBorder)}.spacer{flex:1}.main{display:grid;grid-template-columns:var(--left-width,210px) 5px minmax(260px,1fr) 5px var(--right-width,320px);flex:1;min-height:0}.b-pane,.r-pane{display:flex;flex-direction:column;min-width:0;overflow:hidden}.c-pane{overflow:auto}.b-pane{border-right:1px solid var(--vscode-panel-border)}.r-pane{border-left:1px solid var(--vscode-panel-border)}#branchSearch{margin:6px;padding:4px}#branchTree,#cfiles{overflow:auto;flex:1}.bsec{padding:7px 8px 3px;color:var(--vscode-descriptionForeground);font-size:10px;text-transform:uppercase}.brow{display:flex;padding:4px 10px;cursor:pointer;gap:5px}.brow:hover,.brow.active{background:var(--vscode-list-activeSelectionBackground)}.bname{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.repo{color:var(--vscode-descriptionForeground);font-size:10px}.crow{height:23px;display:flex;align-items:center;gap:6px;padding:0 8px;white-space:nowrap;cursor:pointer}.crow:hover,.crow.sel{background:var(--vscode-list-activeSelectionBackground)}.crow.merge{color:var(--vscode-descriptionForeground)}.csubj{flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis}.crefs{display:flex;gap:3px}.ref{font-size:10px;padding:0 4px;border-radius:3px}.ref-head,.ref-local{color:#62c554;background:#62c55422}.ref-remote{color:#c678dd;background:#c678dd22}.ref-tag{color:#e5c07b;border:1px dashed #e5c07b}.cauth{width:140px;overflow:hidden;text-overflow:ellipsis;color:var(--vscode-descriptionForeground)}.cdate{width:132px;text-align:right;color:var(--vscode-descriptionForeground);font-variant-numeric:tabular-nums}.r-hdr{padding:7px 9px;border-bottom:1px solid var(--vscode-panel-border);font-weight:600}.fdir{padding:4px;color:var(--vscode-descriptionForeground)}.frow{display:flex;gap:6px;padding:4px 8px;cursor:pointer}.frow:hover{background:var(--vscode-list-hoverBackground)}.fst{color:#6897bb;font-weight:bold}#cdetails{border-top:1px solid var(--vscode-panel-border);padding:8px;max-height:40%;overflow:auto}.d-msg{white-space:pre-wrap}.d-meta{color:var(--vscode-descriptionForeground);margin-top:6px}.empty{padding:22px;text-align:center;color:var(--vscode-descriptionForeground)}#logPopover{display:none;position:fixed;z-index:99;min-width:220px;max-width:430px;max-height:360px;overflow:auto;background:var(--vscode-menu-background);color:var(--vscode-menu-foreground);border:1px solid var(--vscode-menu-border);box-shadow:0 5px 18px #0006;padding:4px}.pop-item{padding:6px 9px;cursor:pointer;white-space:nowrap}.pop-item:hover{background:var(--vscode-menu-selectionBackground)}.pop-sep{border-top:1px solid var(--vscode-panel-border);margin:4px}.splitter{cursor:col-resize;background:var(--vscode-panel-border)}.hide-long .long-edge{display:none}${compact?'.b-pane,.splitter{display:none}.main{grid-template-columns:1fr 5px var(--right-width,250px)}.cauth{display:none}':''}
+  *{box-sizing:border-box}html,body{margin:0;height:100%;font:12px var(--vscode-font-family);color:var(--vscode-foreground);background:var(--vscode-editor-background);overflow:hidden}.root{height:100%;display:flex;flex-direction:column}.bar{display:flex;gap:5px;align-items:center;padding:5px 8px;border-bottom:1px solid var(--vscode-panel-border);flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden}input{background:var(--vscode-input-background);color:var(--vscode-input-foreground);border:1px solid var(--vscode-input-border);outline:none}#searchInput{flex:1 1 140px;min-width:60px;max-width:420px}.pill,.tog{background:transparent;border:0;color:var(--vscode-descriptionForeground);cursor:pointer;padding:3px 5px;flex-shrink:0}.pill:hover{background:var(--vscode-toolbar-hoverBackground)}.tog.on{color:var(--vscode-focusBorder)}.spacer{flex:1;min-width:0}#btnEye,#btnClear,#selStatus{flex-shrink:0}.main{display:grid;grid-template-columns:minmax(0,min(var(--left-width,${DEFAULT_LEFT_WIDTH}px),32%)) 5px minmax(0,1fr) 5px minmax(0,min(var(--right-width,${DEFAULT_RIGHT_WIDTH}px),42%));flex:1;min-height:0;overflow-x:auto}.b-pane,.r-pane{display:flex;flex-direction:column;min-width:0;overflow:hidden}.c-pane{overflow:auto}.b-pane{border-right:1px solid var(--vscode-panel-border)}.r-pane{border-left:1px solid var(--vscode-panel-border)}#branchSearch{margin:6px;padding:4px}#branchTree,#cfiles{overflow:auto;flex:1}.bsec{padding:7px 8px 3px;color:var(--vscode-descriptionForeground);font-size:10px;text-transform:uppercase}.brow{display:flex;padding:4px 10px;cursor:pointer;gap:5px}.brow:hover,.brow.active{background:var(--vscode-list-activeSelectionBackground)}.bname{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.repo{color:var(--vscode-descriptionForeground);font-size:10px}.crow{height:23px;display:flex;align-items:center;gap:6px;padding:0 8px;white-space:nowrap;cursor:pointer}.crow:hover,.crow.sel{background:var(--vscode-list-activeSelectionBackground)}.crow.merge{color:var(--vscode-descriptionForeground)}.csubj{flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis}.crefs{display:flex;gap:3px}.ref{font-size:10px;padding:0 4px;border-radius:3px}.ref-head,.ref-local{color:#62c554;background:#62c55422}.ref-remote{color:#c678dd;background:#c678dd22}.ref-tag{color:#e5c07b;border:1px dashed #e5c07b}.cauth{width:140px;overflow:hidden;text-overflow:ellipsis;color:var(--vscode-descriptionForeground)}.cdate{width:132px;text-align:right;color:var(--vscode-descriptionForeground);font-variant-numeric:tabular-nums}.r-hdr{padding:7px 9px;border-bottom:1px solid var(--vscode-panel-border);font-weight:600;display:flex;align-items:center;gap:8px}.fdir{padding:4px;color:var(--vscode-descriptionForeground)}.frow{display:flex;gap:6px;padding:4px 8px;cursor:pointer}.frow:hover{background:var(--vscode-list-hoverBackground)}.fst{color:#6897bb;font-weight:bold}#cdetails{border-top:1px solid var(--vscode-panel-border);padding:8px;max-height:40%;overflow:auto}.d-msg{white-space:pre-wrap}.d-meta{color:var(--vscode-descriptionForeground);margin-top:6px}.empty{padding:22px;text-align:center;color:var(--vscode-descriptionForeground)}#logPopover{display:none;position:fixed;z-index:99;min-width:220px;max-width:430px;max-height:360px;overflow:auto;background:var(--vscode-menu-background);color:var(--vscode-menu-foreground);border:1px solid var(--vscode-menu-border);box-shadow:0 5px 18px #0006;padding:4px}.pop-item{padding:6px 9px;cursor:pointer;white-space:nowrap}.pop-item:hover{background:var(--vscode-menu-selectionBackground)}.pop-sep{border-top:1px solid var(--vscode-panel-border);margin:4px}.splitter{cursor:col-resize;background:var(--vscode-panel-border)}.hide-long .long-edge{display:none}${compact?'.b-pane,.splitter{display:none}.main{grid-template-columns:minmax(0,1fr) minmax(0,min(var(--right-width,${COMPACT_RIGHT_WIDTH}px),42%))}.cauth{display:none}':''}
   </style></head><body><div class="root"><div class="bar"><input id="searchInput" placeholder="${m.logSearchPlaceholder}"><button class="tog" id="togRegex" title="${m.logRegex}">.*</button><button class="tog" id="togCase" title="${m.logCase}">Cc</button><button class="tog" id="togNoMerge" title="${m.logNoMerges}">⤵</button><button class="pill" id="pillBranch" title="${m.logBranchPrefix}">${m.logBranchPrefix}${m.logAll}</button><button class="pill" id="clearBranch" title="${m.logClearFilters}">×</button><button class="pill" id="pillUser">${m.logUserPrefix}${m.logAll}</button><button class="pill" id="pillDate">${m.logDatePrefix}${m.logAll}</button><button class="pill" id="pillPath">${m.logPathPrefix}${m.logAll}</button><span class="spacer"></span><span id="selStatus"></span><button class="pill" id="btnEye" title="${m.logViewOptions}">◉</button><button class="pill" id="btnClear" title="${m.logClearFilters}">✕</button></div><div class="main"><div class="b-pane"><input id="branchSearch" placeholder="${m.logBranchSearchPlaceholder}"><div id="branchTree"></div></div><div class="splitter" data-side="left"></div><div class="c-pane" id="commitList"></div><div class="splitter" data-side="right"></div><div class="r-pane"><div class="r-hdr"><span>${m.logChangedFiles}</span><span class="spacer"></span><button class="pill" id="copyFiles" title="${m.logCopyPaths}">⧉ ${m.logCopyPaths}</button></div><div id="cfiles"></div><div id="cdetails"></div></div></div></div><div id="logPopover"></div><script nonce="${nonce}">(${LOG_CLIENT_JS})();</script><script nonce="${nonce}">
   (()=>{const api=window.__ideaGitApi;const saved=${JSON.stringify(widths || getPanelWidths())};for(const [k,v] of Object.entries(saved))document.documentElement.style.setProperty('--'+k+'-width',v+'px');let side='',sideStart=0,sideWidth=0;document.querySelectorAll('.splitter').forEach(el=>el.onmousedown=e=>{side=el.dataset.side;sideStart=e.clientX;sideWidth=parseInt(getComputedStyle(document.documentElement).getPropertyValue('--'+side+'-width'))||240;e.preventDefault()});document.onmousemove=e=>{if(!side)return;const delta=(e.clientX-sideStart)*(side==='right'?-1:1);document.documentElement.style.setProperty('--'+side+'-width',Math.max(140,Math.min(600,sideWidth+delta))+'px')};document.onmouseup=()=>{if(!side)return;const width=parseInt(getComputedStyle(document.documentElement).getPropertyValue('--'+side+'-width'));if(api&&api.postMessage)api.postMessage({type:'persistWidths',side,width});side=''}})();
   </script></body>
 </html>`;
 }
 
-function getPanelWidths(){try{const raw=(typeof process!=='undefined'&&process.env&&process.env.IDEA_GIT_PANEL_WIDTHS)||'{}';const parsed=JSON.parse(raw);return {left:parsed.left||210,right:parsed.right||320}}catch{return {left:210,right:320}}}
+function getPanelWidths(){try{const raw=(typeof process!=='undefined'&&process.env&&process.env.IDEA_GIT_PANEL_WIDTHS)||'{}';const parsed=JSON.parse(raw);return {left:parsed.left||DEFAULT_LEFT_WIDTH,right:parsed.right||DEFAULT_RIGHT_WIDTH}}catch{return {left:DEFAULT_LEFT_WIDTH,right:DEFAULT_RIGHT_WIDTH}}}
 
 class LogSession {
   constructor(ctx, webview, repos, filter, compact = false, onDispose = null) {
@@ -442,8 +499,15 @@ class LogSession {
     this.disposed = false;
     this.req = 0;
     this.pushSeq = 0;
-    this.count = 200;
+    this.count = LOG_PAGE_SIZE;
     this.previousCount = 0;
+    // Incremental paging state: the commits that were already delivered, the
+    // per repository offsets and the commits that were fetched but not shown
+    // yet.
+    this.loggedCommits = [];
+    this.loggedKeys = new Set();
+    this.repoOffsets = new Map();
+    this.repoBuffers = new Map();
     this.onDispose = onDispose;
   }
 
@@ -468,34 +532,70 @@ class LogSession {
   async push(append = false) {
     if (this.disposed) return;
     const seq = ++this.pushSeq;
-    const filter = { ...this.filter, maxCount: this.count + 1, graph: false };
+    if (!append) {
+      this.count = LOG_PAGE_SIZE;
+      this.loggedCommits = [];
+      this.loggedKeys = new Set();
+      this.repoOffsets = new Map();
+      this.repoBuffers = new Map();
+      this.previousCount = 0;
+    }
+    const filter = { ...this.filter, graph: false };
     if (filter.branch && filter.branch.includes('::')) {
       const [root, ...rest] = filter.branch.split('::');
       filter.branch = rest.join('::');
     }
     const repos = this.scopedRepos();
-    const lists = await Promise.all(repos.map(async repo =>
-      (await repo.getLog(filter)).map(c => ({
-        ...c,
-        repoRoot: repo.root,
-        repoName: repo.name,
-        isHead: repo.state && repo.state.headOid ? repo.state.headOid === c.sha : false,
-      }))
-    ));
+    // Only the next page is fetched: the already loaded commits are kept.
+    const lists = await Promise.all(repos.map(async (repo) => {
+      const repoFilter = {
+        ...filter,
+        maxCount: LOG_PAGE_SIZE + 1,
+        skip: this.repoOffsets.get(repo.root) || 0,
+      };
+      const raw = await repo.getLog(repoFilter);
+      const buffer = this.repoBuffers.get(repo.root) || [];
+      const seen = new Set();
+      const pending = [];
+      for (const c of buffer.concat(raw || [])) {
+        const key = `${repo.root}::${c.sha}`;
+        if (this.loggedKeys.has(key) || seen.has(key)) continue;
+        seen.add(key);
+        pending.push({
+          ...c,
+          repoRoot: repo.root,
+          repoName: repo.name,
+          isHead: repo.state && repo.state.headOid ? repo.state.headOid === c.sha : false,
+        });
+      }
+      return { repo, pending };
+    }));
     if (this.disposed || seq !== this.pushSeq) return;
-    const merged = lists.flat().sort((a, b) => new Date(b.commitDate) - new Date(a.commitDate));
-    const hasMore = merged.length > this.count;
+    const merged = lists.flatMap((x) => x.pending).sort((a, b) => new Date(b.commitDate) - new Date(a.commitDate));
+    const page = merged.slice(0, LOG_PAGE_SIZE);
+    const pageKeys = new Set(page.map((c) => `${c.repoRoot}::${c.sha}`));
+    for (const { repo, pending } of lists) {
+      // The commits that did not fit on this page stay buffered for the next
+      // one, the offset only counts the commits that were really delivered.
+      this.repoBuffers.set(repo.root, pending.filter((c) => !pageKeys.has(`${c.repoRoot}::${c.sha}`)));
+      const delivered = page.filter((c) => c.repoRoot === repo.root).length;
+      this.repoOffsets.set(repo.root, (this.repoOffsets.get(repo.root) || 0) + delivered);
+    }
+    const hasMore = lists.reduce((sum, x) => sum + (this.repoBuffers.get(x.repo.root) || []).length, 0) > 0;
     this.hasMoreBuffer = hasMore;
-    const allCommits = merged.slice(0, this.count);
+    const allCommits = this.loggedCommits.concat(page);
     const layouts = computeGraph(allCommits);
-    allCommits.forEach((c, i) => {
+    const offset = this.loggedCommits.length;
+    page.forEach((c, i) => {
       c.short = shortSha(c.sha);
       c.smartDate = smartDate(c.commitDate);
       c.authorDateStr = formatDate(c.authorDate);
       c.commitDateStr = formatDate(c.commitDate);
-      c.svg = buildGraphSvg(layouts[i]);
+      c.svg = buildGraphSvg(layouts[offset + i]);
     });
-    const commits = append ? allCommits.slice(this.previousCount) : allCommits;
+    this.loggedCommits = allCommits;
+    for (const c of page) this.loggedKeys.add(`${c.repoRoot}::${c.sha}`);
+    const commits = page;
     this.previousCount = allCommits.length;
     const branchGroups = aggregateRefs(this.repos, (root, name) => this.ctx.isFavoriteBranch(root, name));
     this.webview.postMessage({
@@ -509,14 +609,15 @@ class LogSession {
     if (!msg || this.disposed) return;
     if (msg.type === 'filter') {
       this.filter = { ...this.filter, ...msg.filter };
-      this.count = 200;
+      this.count = LOG_PAGE_SIZE;
       this.previousCount = 0;
       await this.push();
       return;
     }
     if (msg.type === 'loadMore') {
       if (this.hasMoreBuffer) {
-        this.count += 200;
+        // Only the next page is fetched, the commits that are already shown
+        // stay in place.
         await this.push(true);
       }
       return;
@@ -530,14 +631,32 @@ class LogSession {
     if (msg.type === 'requestAuthors') {
       const map = new Map();
       for (const r of this.repos) {
-        for (const a of await r.getAuthors()) map.set(a.email, { ...a, count: (map.get(a.email)?.count || 0) + a.count });
+        let authors = [];
+        try {
+          authors = typeof r.getAuthors === 'function' ? (await r.getAuthors()) || [] : [];
+        } catch {
+          authors = [];
+        }
+        for (const a of authors) {
+          const key = authorKey(a);
+          if (!key) continue;
+          const count = Number(a.count) || 0;
+          const prev = map.get(key);
+          if (prev) {
+            prev.count += count;
+            if (!prev.email && a.email) prev.email = a.email;
+          } else {
+            map.set(key, { name: a.name || key, email: a.email || '', count });
+          }
+        }
       }
-      this.webview.postMessage({ type: 'authors', authors: [...map.values()] });
+      const authors = [...map.values()].sort((a, b) => b.count - a.count || String(a.name).localeCompare(String(b.name)));
+      this.webview.postMessage({ type: 'authors', authors });
       return;
     }
     if (msg.type === 'promptPath') {
       const p = await vscode.window.showInputBox({
-        prompt: getLocale() === 'zh' ? '路径过滤（空格分隔，留空清除）' : 'Filter paths (space separated)',
+        prompt: getMessages().logPathSearchPlaceholder,
         value: this.filter.paths,
       });
       if (p !== undefined) this.webview.postMessage({ type: 'setPath', paths: p.trim() });
@@ -557,13 +676,16 @@ class LogSession {
       for (const item of selected) {
         for (const f of await item.repo.getCommitFiles(item.sha)) files.push({ ...f, repoRoot: item.repo.root, sha: item.sha });
       }
+      // The client already knows the commit it selected, so the extra
+      // `git log --grep <sha>` lookup is only used as a fallback.
+      const known = msg.commit && msg.commit.sha === msg.sha ? msg.commit : null;
       const [body, branches, raw] = await Promise.all([
         repo.getCommitBody(msg.sha),
         repo.getBranchesContaining(msg.sha),
-        repo.getLog({ text: msg.sha, maxCount: 1, graph: false }),
+        known ? Promise.resolve([]) : repo.getLog({ text: msg.sha, maxCount: 1, graph: false }),
       ]);
       if (this.disposed || this.req !== req) return;
-      const c = raw[0] || {};
+      const c = known || raw[0] || {};
       this.webview.postMessage({
         type: 'details',
         detail: {
@@ -637,4 +759,4 @@ class LogPanelManager {
 
   dispose() { for (const e of this.tabs.values()) e.panel.dispose(); this.tabs.clear(); }
 }
-module.exports={LogPanelManager,LogSession,buildGraphSvg,renderLogHtml,LOG_CLIENT_JS,getPanelWidths};
+module.exports={LogPanelManager,LogSession,buildGraphSvg,renderLogHtml,LOG_CLIENT_JS,getPanelWidths,authorKey,LOG_PAGE_SIZE,DEFAULT_LEFT_WIDTH,DEFAULT_RIGHT_WIDTH,COMPACT_RIGHT_WIDTH};

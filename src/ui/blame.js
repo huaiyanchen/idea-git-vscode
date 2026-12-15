@@ -93,6 +93,9 @@ class IdeaBlameController {
     if (!rev && this.annotatedFiles.has(fsPath)) {
       this.annotatedFiles.delete(fsPath);
       editor.setDecorations(this.gutterDeco, []);
+      // The heat map decorations live in their own decoration types: without
+      // this the coloured background blocks stay on the page forever.
+      this.clearHeat(editor);
       return;
     }
 

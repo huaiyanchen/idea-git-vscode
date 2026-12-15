@@ -4,9 +4,28 @@ const path = require('path');
 const vscode = require('vscode');
 const { normalizeRel } = require('../util');
 
+/**
+ * Lightweight path key for the decoration table.
+ *
+ * The status map is rebuilt on every refresh, so this must stay cheap: no
+ * realpath resolution here (that lives in util.normalizePathForComparison).
+ * On Windows the drive letter case differs between `repo.root` (F:\...) and
+ * `uri.fsPath` (f:\...), so the key is lower-cased there.
+ */
+function normalizeDecorationPath(input, platform = process.platform) {
+  if (!input) return '';
+  const pathApi = platform === 'win32' ? path.win32 : path;
+  let value = pathApi.resolve(String(input));
+  if (platform === 'win32') {
+    value = value.replace(/\//g, '\\').toLowerCase();
+  }
+  return value;
+}
+
 class IdeaFileDecorationProvider {
-  constructor(ctx) {
+  constructor(ctx, platform = process.platform) {
     this.ctx = ctx;
+    this.platform = platform;
     this._onDidChange = new vscode.EventEmitter();
     this.onDidChangeFileDecorations = this._onDidChange.event;
     this._statusMap = new Map();
@@ -17,7 +36,7 @@ class IdeaFileDecorationProvider {
     this._statusMap.clear();
     for (const repo of this.ctx.repos) {
       for (const e of repo.state.entries) {
-        const abs = path.resolve(repo.root, normalizeRel(e.path));
+        const abs = normalizeDecorationPath(path.join(repo.root, normalizeRel(e.path)), this.platform);
         this._statusMap.set(abs, e);
       }
     }
@@ -26,7 +45,7 @@ class IdeaFileDecorationProvider {
 
   provideFileDecoration(uri) {
     if (!uri || uri.scheme !== 'file') return undefined;
-    const entry = this._statusMap.get(path.resolve(uri.fsPath));
+    const entry = this._statusMap.get(normalizeDecorationPath(uri.fsPath, this.platform));
     if (!entry) return undefined;
 
     if (entry.conflicted) {
@@ -57,4 +76,5 @@ class IdeaFileDecorationProvider {
 
 module.exports = {
   IdeaFileDecorationProvider,
+  normalizeDecorationPath,
 };
