@@ -10,13 +10,21 @@ function safeIsoDate(ms) {
   return Number.isNaN(d.getTime()) ? '' : d.toISOString();
 }
 
+function blameColor(entry, mode, oldest, newest, authors) {
+  if (mode === 'author') return `hsla(${(Math.max(0, authors.indexOf(entry.author)) * 67) % 360},70%,60%,0.25)`;
+  const ratio = newest === oldest ? 1 : Math.max(0, Math.min(1, (entry.authorTime * 1000 - oldest) / (newest - oldest)));
+  return `hsla(${Math.round(15 + ratio * 190)},70%,55%,0.28)`;
+}
+
 class IdeaBlameController {
   constructor(ctx) {
     this.ctx = ctx;
     this.inlineEnabled = getConfig('blameInline', true);
     this.annotatedFiles = new Set(); // fsPath set with full-file gutter blame active
     this._lastCaretKey = '';
-    this._blameCache = new Map(); // `${fsPath}:${rev}` -> entries[]
+    this._blameCache = new Map();
+    this.heatDecos = [];
+    this.colorMode = getConfig('blameColorMode', 'age'); // `${fsPath}:${rev}` -> entries[]
 
     this.inlineDeco = vscode.window.createTextEditorDecorationType({
       after: {
@@ -102,7 +110,8 @@ class IdeaBlameController {
         const copyCmd = `command:ideaGit.commitCopySha?${encodeURIComponent(JSON.stringify([{ sha: e.sha }]))}`;
         md.appendMarkdown(`**${e.summary || '(no message)'}**\n\n`);
         md.appendMarkdown(`\`${shortSha(e.sha)}\` · ${e.author} · ${iso ? formatDate(iso) : ''}\n\n`);
-        md.appendMarkdown(`[Show in Git Log](${showCmd}) | [Copy SHA](${copyCmd})${prevCmd}`);
+        const diffCmd = `command:ideaGit.diffCommitFile?${encodeURIComponent(JSON.stringify([{ repoRoot: repo.root, sha: e.sha, file: { path: rel, origPath: rel } }]))}`;
+        md.appendMarkdown(`[Show Diff](${diffCmd}) | [Show in Git Log](${showCmd}) | [Copy Revision Number](${copyCmd})${prevCmd}`);
       }
 
       return {
@@ -117,6 +126,27 @@ class IdeaBlameController {
     });
 
     editor.setDecorations(this.gutterDeco, decos);
+    this.applyHeatmap(editor, entries);
+  }
+
+  applyHeatmap(editor, entries) {
+    for (const deco of this.heatDecos) deco.dispose();
+    this.heatDecos = [];
+    const times = entries.map(e => e.authorTime * 1000).filter(Number.isFinite);
+    const oldest = Math.min(...times), newest = Math.max(...times);
+    const authors = [...new Set(entries.map(e => e.author))].sort();
+    const buckets = new Map();
+    for (const entry of entries) {
+      if (/^0+$/.test(entry.sha)) continue;
+      const color = blameColor(entry, this.colorMode, oldest, newest, authors);
+      if (!buckets.has(color)) buckets.set(color, []);
+      const line = Math.max(0, entry.line - 1);
+      buckets.get(color).push(new vscode.Range(line, 0, line, 0));
+    }
+    for (const [color, ranges] of buckets) {
+      const deco = vscode.window.createTextEditorDecorationType({ isWholeLine: true, backgroundColor: color });
+      this.heatDecos.push(deco); editor.setDecorations(deco, ranges);
+    }
   }
 
   async updateCaretBlame(editor, force = false) {
@@ -166,6 +196,7 @@ class IdeaBlameController {
   }
 
   dispose() {
+    for (const deco of this.heatDecos) deco.dispose();
     this.inlineDeco.dispose();
     this.gutterDeco.dispose();
   }
@@ -173,4 +204,5 @@ class IdeaBlameController {
 
 module.exports = {
   IdeaBlameController,
+  blameColor,
 };

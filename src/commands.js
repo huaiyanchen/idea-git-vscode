@@ -12,6 +12,7 @@ const { getConfig, normalizeRel, shortSha } = require('./util');
 const { DEFAULT_CL_ID } = require('./context');
 const { runGit } = require('./git/cli');
 const { openSelectionHistory } = require('./ui/selectionHistory');
+const { openCompareView } = require('./ui/compareView');
 
 function registerAllCommands(extCtx, services) {
   const { ctx, commitPanel, branchesProvider, shelfProvider, sidebarLog, logManager, blame, output } = services;
@@ -332,6 +333,13 @@ function registerAllCommands(extCtx, services) {
     await openSelectionHistory(repo, rel, start, end);
   });
 
+  reg('ideaGit.blameOptions', async () => {
+    const mode = await vscode.window.showQuickPick([{label:'Age Heatmap',value:'age'},{label:'Color by Author',value:'author'}], {placeHolder:'Blame coloring'});
+    if (mode) await vscode.workspace.getConfiguration('ideaGit').update('blameColorMode',mode.value,vscode.ConfigurationTarget.Workspace);
+    const option = await vscode.window.showQuickPick(['Ignore Whitespace (-w)','Detect Moves (-M)','Detect Copies (-C)'],{placeHolder:'Toggle Blame options'});
+    if(option){const key=option.includes('Whitespace')?'blameIgnoreWhitespace':option.includes('Moves')?'blameDetectMoves':'blameDetectCopies';const cfg=vscode.workspace.getConfiguration('ideaGit');await cfg.update(key,!cfg.get(key,true),vscode.ConfigurationTarget.Workspace)}
+    blame.colorMode=getConfig('blameColorMode','age');const active=vscode.window.activeTextEditor;if(active){const fsPath=active.document.uri.fsPath;blame.invalidateFile(fsPath);blame.annotatedFiles.delete(fsPath);active.setDecorations(blame.gutterDeco,[]);await blame.toggleAnnotateFile(active);}
+  });
   reg('ideaGit.blameToggle', () => {
     const on = blame.toggleInline();
     vscode.window.showInformationMessage(`行内 Git Blame 已${on ? '开启' : '关闭'}。`);
@@ -609,23 +617,27 @@ function registerAllCommands(extCtx, services) {
   reg('ideaGit.branchCompare', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo || !arg?.branch) return;
-    const files = await repo.getDiffBetweenRefs(repo.state.branch, arg.branch.name);
-    if (!files.length) {
-      vscode.window.showInformationMessage(`${arg.branch.name} 与 ${repo.state.branch} 无文件差异。`);
-      return;
+    await openCompareView(repo, repo.state.branch || 'HEAD', arg.branch.name);
+  });
+  reg('ideaGit.compareVersions', async (arg) => {
+    const repo = await pickRepo(arg);
+    if (!repo) return;
+    let shas = (arg?.shas || []).filter(s => /^[0-9a-f]{7,40}$/i.test(s));
+    if (shas.length !== 2 && arg?.sha && !shas.includes(arg.sha)) shas.push(arg.sha);
+    if (shas.length !== 2) {
+      const commits = await repo.getLog({ maxCount: 200, graph: false });
+      const picks = await vscode.window.showQuickPick(commits.map(c => ({ label: `${shortSha(c.sha)} ${c.subject}`, sha: c.sha })), { canPickMany: true, placeHolder: 'Select exactly two commits to compare' });
+      if (!picks || picks.length !== 2) return;
+      shas = picks.map(p => p.sha);
     }
-    const pick = await vscode.window.showQuickPick(
-      files.map((f) => ({ label: `[${f.status}] ${f.path}`, file: f })),
-      { placeHolder: `Compare ${repo.state.branch} ↔ ${arg.branch.name} (${files.length} files)` }
-    );
-    if (pick) {
-      await vscode.commands.executeCommand(
-        'vscode.diff',
-        makeBlobUri(repo.root, repo.state.branch, pick.file.path),
-        makeBlobUri(repo.root, arg.branch.name, pick.file.path),
-        `${path.basename(pick.file.path)} (${repo.state.branch} ↔ ${arg.branch.name})`
-      );
-    }
+    await openCompareView(repo, shas[0], shas[1], true);
+  });
+  reg('ideaGit.revertSelectedChanges', async (arg) => {
+    const repo = await pickRepo(arg);
+    if (!repo || !arg?.sha || !arg?.file) return;
+    const relPath = typeof arg.file === 'string' ? arg.file : arg.file.path;
+    const ok = await vscode.window.showWarningMessage(`Revert changes from ${shortSha(arg.sha)} only in ${relPath}?`, { modal: true }, 'Revert Selected Changes');
+    if (ok === 'Revert Selected Changes') await actions.revertCommitFile(repo, arg.sha, relPath);
   });
   reg('ideaGit.branchDiffWorkingTree', async (arg) => {
     const repo = await pickRepo(arg);
@@ -1033,11 +1045,16 @@ function registerAllCommands(extCtx, services) {
     );
     if (!pick) return;
     const act = await vscode.window.showQuickPick(
-      ['Open in Editor (Merge Editor)', 'Accept Yours (保留当前分支)', 'Accept Theirs (采用对方分支)', 'Mark as Resolved (git add)'],
+      ['Open in Editor (Merge Editor)', 'Apply Non-Conflicting Changes', 'Accept Yours (保留当前分支)', 'Accept Theirs (采用对方分支)', 'Mark as Resolved (git add)'],
       { placeHolder: pick.entry.path }
     );
     if (act === 'Open in Editor (Merge Editor)') {
-      await vscode.window.showTextDocument(vscode.Uri.file(path.join(repo.root, pick.entry.path)));
+      const uri = vscode.Uri.file(path.join(repo.root, pick.entry.path));
+      await vscode.commands.executeCommand('setContext', 'mergeEditorAvailable', true);
+      try { await vscode.commands.executeCommand('git.openMergeEditor', uri); }
+      catch { await vscode.commands.executeCommand('_open.mergeEditor', { base: makeBlobUri(repo.root, ':1', pick.entry.path), input1: makeBlobUri(repo.root, ':2', pick.entry.path), input2: makeBlobUri(repo.root, ':3', pick.entry.path), output: uri }); }
+    } else if (act === 'Apply Non-Conflicting Changes') {
+      await vscode.commands.executeCommand('merge-conflict.accept.all-both');
     } else if (act === 'Accept Yours (保留当前分支)') {
       await actions.conflictAccept(repo, pick.entry.path, 'ours');
     } else if (act === 'Accept Theirs (采用对方分支)') {

@@ -51,6 +51,7 @@ npm run make-sample # 生成 sample/ 样例仓库用于 F5 调试
 - Commit 新增 **Commit / Shelf** 双 Tab；Shelf 使用 `.git/idea-shelf/` 命名补丁与 JSON 元数据，和标准 Git Stash 命令分离。
 - Commit 支持节点菜单、键盘导航、Preview Diff、IDEA 文件计数和 VS Code Error/Warning 诊断跳转。
 - Show History for Selection 升级为提交列表 + 高亮 Diff 的结构化视图。
+- P2 新增分支/版本对比视图（双方独有提交、差异文件与 Swap）、单文件反向撤销、Blame 新旧/作者热力着色及原生冲突合并入口。
 
 ## 快捷键速查（`ideaGit.useIdeaKeybindings`）
 

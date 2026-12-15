@@ -127,7 +127,7 @@
   "cfg.ideaGit.updateMethod": "Default Update Project (Ctrl+T) strategy: ask, merge, or rebase.",
   "cfg.ideaGit.smartCheckout": "Offer IDEA Smart Checkout (auto stash -> checkout -> pop) when local edits conflict with checkout.",
   "cfg.ideaGit.beforeCommitChecks": "Run lightweight Before-Commit checks (TODO / FIXME / debugger / conflict markers).",
-  "cfg.ideaGit.blameIgnoreWhitespace": "Enable -w -M -C by default for Annotate / Git Blame (matches IntelliJ IDEA).",
+  "cfg.ideaGit.blameIgnoreWhitespace": "Ignore whitespace in Blame (-w)",
   "cfg.ideaGit.scanSubfolders": "Subfolder depth to scan for nested .git repositories (0-3).",
   "cfg.ideaGit.pushOnCommit": "Open Push flow automatically after Commit.",
   "cfg.ideaGit.confirmForcePush": "Ask for confirmation before Force Push (--force-with-lease).",
@@ -151,5 +151,11 @@
   "cmd.ideaGit.compareWithBranchOrTag": "Compare with Branch or Tag…",
   "cmd.ideaGit.showCurrentRevision": "Show Current Revision",
   "cmd.ideaGit.resetHeadDialog": "Reset HEAD…",
-  "cmd.ideaGit.cloneRepo": "Clone…"
+  "cmd.ideaGit.cloneRepo": "Clone…",
+  "cmd.ideaGit.compareVersions": "Compare Versions…",
+  "cmd.ideaGit.revertSelectedChanges": "Revert Selected Changes…",
+  "cmd.ideaGit.blameOptions": "Blame Display Options…",
+  "cfg.ideaGit.blameColorMode": "Blame coloring: commit age or author",
+  "cfg.ideaGit.blameDetectMoves": "Detect moved lines in Blame (-M)",
+  "cfg.ideaGit.blameDetectCopies": "Detect copied lines in Blame (-C)"
 }

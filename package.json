@@ -626,6 +626,18 @@
       {
         "command": "ideaGit.cloneRepo",
         "title": "%cmd.ideaGit.cloneRepo%"
+      },
+      {
+        "command": "ideaGit.compareVersions",
+        "title": "%cmd.ideaGit.compareVersions%"
+      },
+      {
+        "command": "ideaGit.revertSelectedChanges",
+        "title": "%cmd.ideaGit.revertSelectedChanges%"
+      },
+      {
+        "command": "ideaGit.blameOptions",
+        "title": "%cmd.ideaGit.blameOptions%"
       }
     ],
     "keybindings": [
@@ -823,6 +835,18 @@
         {
           "command": "ideaGit.stashDiff",
           "when": "false"
+        },
+        {
+          "command": "ideaGit.compareVersions",
+          "when": "ideaGit.repository"
+        },
+        {
+          "command": "ideaGit.revertSelectedChanges",
+          "when": "ideaGit.repository"
+        },
+        {
+          "command": "ideaGit.blameOptions",
+          "when": "ideaGit.repository"
         }
       ],
       "view/title": [
@@ -1269,6 +1293,25 @@
           ],
           "default": "auto",
           "description": "%cfg.ideaGit.ai.language%"
+        },
+        "ideaGit.blameColorMode": {
+          "type": "string",
+          "enum": [
+            "age",
+            "author"
+          ],
+          "default": "age",
+          "description": "%cfg.ideaGit.blameColorMode%"
+        },
+        "ideaGit.blameDetectMoves": {
+          "type": "boolean",
+          "default": true,
+          "description": "%cfg.ideaGit.blameDetectMoves%"
+        },
+        "ideaGit.blameDetectCopies": {
+          "type": "boolean",
+          "default": true,
+          "description": "%cfg.ideaGit.blameDetectCopies%"
         }
       }
     },

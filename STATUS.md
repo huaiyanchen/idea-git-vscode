@@ -43,8 +43,9 @@
 
 - P0 完成：原生 Git 子菜单与七组命令、底部多仓聚合 Log、路径安全 Log Tab、分支筛选器、结构化选区历史、parents 泳道计算。
 - P1 完成：Commit/Shelf 双 Tab、`.git/idea-shelf/` 补丁存储、节点上下文菜单、键盘与预览 Diff、Popover 防溢出、原生诊断检查。
-- P2 保留：专用 Compare with Current 视图、Compare Versions、Revert Selected Changes、Blame Age Heatmap 和增强冲突面板尚未实施。
-- `test/workbench.test.js` 新增清单/菜单/NLS、多仓模型、目录树、提交图与 Commit 模型测试；当前共 17 项。
+- P2 完成：Compare with Current / Compare Versions 专用视图与 Swap Branches、单文件 Revert Selected Changes、Blame Age/Author Heatmap 与 -w/-M/-C、原生 Merge Editor 与逐文件 Yours/Theirs。
+- Log 回归：恢复历史编辑、Squash/Rebase、Reset、文件 Cherry-Pick/Get/History、复制路径、详情双时间与键盘导航。
+- `test/workbench.test.js` 新增清单/菜单/NLS、多仓模型、目录树、提交图与 Commit 模型测试；当前共 21 项。
 
 ## 5. 后续可选增强清单
 

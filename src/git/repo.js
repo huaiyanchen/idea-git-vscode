@@ -215,6 +215,7 @@ class Repo extends EventEmitter {
     }
 
     if (filter.noMerges) args.push('--no-merges');
+    if (filter.range) args.push(filter.range);
     if (filter.author) args.push(`--author=${filter.author}`);
     if (filter.since) args.push(`--since=${filter.since}`);
     if (filter.until) args.push(`--until=${filter.until.length === 10 ? `${filter.until} 23:59:59` : filter.until}`);
@@ -308,9 +309,9 @@ class Repo extends EventEmitter {
 
   async getBlame(relPath, rev, lineRange) {
     const args = ['blame', '--line-porcelain'];
-    if (getConfig('blameIgnoreWhitespace', true)) {
-      args.push('-w', '-M', '-C');
-    }
+    if (getConfig('blameIgnoreWhitespace', true)) args.push('-w');
+    if (getConfig('blameDetectMoves', true)) args.push('-M');
+    if (getConfig('blameDetectCopies', true)) args.push('-C');
     if (lineRange && lineRange.start && lineRange.end) {
       args.push('-L', `${lineRange.start},${lineRange.end}`);
     }

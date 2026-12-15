@@ -127,7 +127,7 @@
   "cfg.ideaGit.updateMethod": "Update Project（Ctrl+T）默认更新方式：ask / merge / rebase。",
   "cfg.ideaGit.smartCheckout": "切换分支因本地未提交改动冲突时，自动提供 IDEA 风格 Smart Checkout（自动 stash → checkout → unstash）。",
   "cfg.ideaGit.beforeCommitChecks": "Commit 前执行轻量检查（检测改动中的 TODO / FIXME / debugger / 冲突标记，类似 IDEA Before Commit）。",
-  "cfg.ideaGit.blameIgnoreWhitespace": "Annotate / Blame 默认启用 -w -M -C（忽略空白、追踪文件内移动与跨文件复制，与 IDEA 一致）。",
+  "cfg.ideaGit.blameIgnoreWhitespace": "Blame 忽略空白 (-w)",
   "cfg.ideaGit.scanSubfolders": "除工作区根目录外向下扫描几级 .git 子仓库（0-3）。",
   "cfg.ideaGit.pushOnCommit": "Commit 后自动打开 Push 流程。",
   "cfg.ideaGit.confirmForcePush": "Force Push (--force-with-lease) 前二次确认。",
@@ -151,5 +151,11 @@
   "cmd.ideaGit.compareWithBranchOrTag": "与分支或标签比较…",
   "cmd.ideaGit.showCurrentRevision": "显示当前版本",
   "cmd.ideaGit.resetHeadDialog": "重置 HEAD…",
-  "cmd.ideaGit.cloneRepo": "克隆…"
+  "cmd.ideaGit.cloneRepo": "克隆…",
+  "cmd.ideaGit.compareVersions": "比较版本…",
+  "cmd.ideaGit.revertSelectedChanges": "反向撤销所选改动…",
+  "cmd.ideaGit.blameOptions": "Blame 显示选项…",
+  "cfg.ideaGit.blameColorMode": "Blame 着色方式：提交新旧或作者",
+  "cfg.ideaGit.blameDetectMoves": "Blame 检测移动行 (-M)",
+  "cfg.ideaGit.blameDetectCopies": "Blame 检测复制行 (-C)"
 }

@@ -16,3 +16,5 @@
 - Add structured selection history, repository-aware Log cache keys and searchable branch filters.
 - Add Commit/Shelf tabs backed by named patches under `.git/idea-shelf/`, node menus, keyboard navigation and preview Diff.
 - Integrate VS Code diagnostics and optional formatting/import organization into Before-Commit checks.
+- Add branch/version comparison views, file-scoped revert, age/author Blame heatmaps and enhanced native merge-conflict actions.
+- Restore full Log history-editing, file actions, path copy and keyboard navigation after the multi-repository rewrite.

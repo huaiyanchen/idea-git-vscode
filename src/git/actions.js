@@ -64,6 +64,13 @@ async function addToGitignore(repo, relPaths) {
   await repo.refresh({ skipRefs: true, skipStashes: true });
 }
 
+async function revertCommitFile(repo, sha, relPath) {
+  const diff = await runGit(repo.root, ['diff', `${sha}^`, sha, '--', normalizeRel(relPath)]);
+  if (!diff.stdout.trim()) throw new Error('This commit has no changes for the selected file.');
+  await runGit(repo.root, ['apply', '--reverse', '--whitespace=nowarn', '-'], { stdin: diff.stdout });
+  await repo.refresh({ skipRefs: true, skipStashes: true });
+}
+
 /* ──────────────────────── Commit, Amend, Partial Commit, Undo ──────────────────────── */
 
 async function commitChangelist(repo, { message, files, amend = false, amendTargetSha = null, noVerify = false, signoff = false, author = '' }) {
@@ -517,6 +524,7 @@ async function abortOperation(repo) {
 }
 
 module.exports = {
+  revertCommitFile,
   stageFiles,
   unstageFiles,
   discardFiles,
