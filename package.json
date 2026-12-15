@@ -2,7 +2,7 @@
   "name": "idea-git-workbench",
   "displayName": "IDEA Git Workbench",
   "description": "完整复刻 IntelliJ IDEA Git 工作流与操作习惯 — Commit(多Changelist/块级提交/Amend) / Git Log(矢量分叉图/历史改写/交互变基) / Branches(Smart Checkout/收藏/Worktree) / Push对话框 / Shelf / Patch / Blame(-w -M -C)，纯系统 git CLI 实现。",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "publisher": "huaiyanchen",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -44,6 +44,13 @@
           "title": "%viewContainer.git.title%",
           "icon": "resources/idea-git.svg"
         }
+      ],
+      "panel": [
+        {
+          "id": "ideaGitPanel",
+          "title": "%viewContainer.panel.title%",
+          "icon": "resources/idea-git.svg"
+        }
       ]
     },
     "views": {
@@ -73,6 +80,15 @@
         {
           "id": "ideaGit.shelf",
           "name": "%view.shelf.name%",
+          "icon": "resources/idea-git.svg",
+          "contextualTitle": "Git"
+        }
+      ],
+      "ideaGitPanel": [
+        {
+          "id": "ideaGit.panelLog",
+          "name": "%view.panelLog.name%",
+          "type": "webview",
           "icon": "resources/idea-git.svg",
           "contextualTitle": "Git"
         }
@@ -590,6 +606,26 @@
         "command": "ideaGit.generateCommitMessage",
         "title": "%cmd.ideaGit.generateCommitMessage%",
         "icon": "$(sparkle)"
+      },
+      {
+        "command": "ideaGit.commitFile",
+        "title": "%cmd.ideaGit.commitFile%"
+      },
+      {
+        "command": "ideaGit.compareWithBranchOrTag",
+        "title": "%cmd.ideaGit.compareWithBranchOrTag%"
+      },
+      {
+        "command": "ideaGit.showCurrentRevision",
+        "title": "%cmd.ideaGit.showCurrentRevision%"
+      },
+      {
+        "command": "ideaGit.resetHeadDialog",
+        "title": "%cmd.ideaGit.resetHeadDialog%"
+      },
+      {
+        "command": "ideaGit.cloneRepo",
+        "title": "%cmd.ideaGit.cloneRepo%"
       }
     ],
     "keybindings": [
@@ -636,12 +672,6 @@
         "when": "config.ideaGit.useIdeaKeybindings && ideaGit.repository"
       },
       {
-        "command": "ideaGit.rollbackFile",
-        "key": "ctrl+alt+z",
-        "mac": "cmd+alt+z",
-        "when": "config.ideaGit.useIdeaKeybindings && editorTextFocus && ideaGit.repository"
-      },
-      {
         "command": "ideaGit.changelistMoveTo",
         "key": "alt+shift+m",
         "mac": "alt+shift+m",
@@ -670,6 +700,18 @@
         "key": "ctrl+f",
         "mac": "cmd+f",
         "when": "config.ideaGit.useIdeaKeybindings && focusedView == ideaGit.log"
+      },
+      {
+        "command": "ideaGit.stage",
+        "key": "ctrl+alt+a",
+        "mac": "cmd+alt+a",
+        "when": "ideaGit.repository"
+      },
+      {
+        "command": "ideaGit.rollbackFile",
+        "key": "ctrl+alt+z",
+        "mac": "cmd+alt+z",
+        "when": "ideaGit.repository"
       }
     ],
     "menus": {
@@ -979,39 +1021,117 @@
       ],
       "editor/context": [
         {
-          "command": "ideaGit.fileHistory",
+          "submenu": "ideaGit.fileMenu",
           "group": "ideaGit@1",
-          "when": "resourceScheme == file && ideaGit.repository"
+          "when": "ideaGit.repository"
+        }
+      ],
+      "ideaGit.fileMenu": [
+        {
+          "command": "ideaGit.commitFile",
+          "group": "1_git@1"
         },
         {
-          "command": "ideaGit.fileHistorySelection",
-          "group": "ideaGit@2",
-          "when": "editorTextFocus && ideaGit.repository"
+          "command": "ideaGit.stage",
+          "group": "1_git@2"
         },
         {
           "command": "ideaGit.annotateFile",
-          "group": "ideaGit@3",
-          "when": "editorTextFocus && ideaGit.repository"
-        },
-        {
-          "command": "ideaGit.blameToggle",
-          "group": "ideaGit@4",
-          "when": "editorTextFocus && ideaGit.repository"
+          "group": "2_git@1"
         },
         {
           "command": "ideaGit.diffHead",
-          "group": "ideaGit@5",
-          "when": "resourceScheme == file && ideaGit.repository"
+          "group": "2_git@2"
         },
         {
-          "command": "ideaGit.commitPartial",
-          "group": "ideaGit@6",
-          "when": "resourceScheme == file && ideaGit.repository"
+          "command": "ideaGit.diffWithRevision",
+          "group": "2_git@3"
+        },
+        {
+          "command": "ideaGit.compareWithBranchOrTag",
+          "group": "2_git@4"
+        },
+        {
+          "command": "ideaGit.fileHistory",
+          "group": "2_git@5"
+        },
+        {
+          "command": "ideaGit.fileHistorySelection",
+          "group": "2_git@6"
+        },
+        {
+          "command": "ideaGit.showCurrentRevision",
+          "group": "2_git@7"
         },
         {
           "command": "ideaGit.rollbackFile",
-          "group": "ideaGit@7",
-          "when": "resourceScheme == file && ideaGit.repository"
+          "group": "2_git@8"
+        },
+        {
+          "command": "ideaGit.pushDialog",
+          "group": "3_git@1"
+        },
+        {
+          "command": "ideaGit.pullDialog",
+          "group": "3_git@2"
+        },
+        {
+          "command": "ideaGit.fetch",
+          "group": "3_git@3"
+        },
+        {
+          "command": "ideaGit.branchMerge",
+          "group": "4_git@1"
+        },
+        {
+          "command": "ideaGit.branchRebase",
+          "group": "4_git@2"
+        },
+        {
+          "command": "ideaGit.branchesPopup",
+          "group": "5_git@1"
+        },
+        {
+          "command": "ideaGit.branchCreate",
+          "group": "5_git@2"
+        },
+        {
+          "command": "ideaGit.tagCreate",
+          "group": "5_git@3"
+        },
+        {
+          "command": "ideaGit.resetHeadDialog",
+          "group": "5_git@4"
+        },
+        {
+          "command": "ideaGit.stashPush",
+          "group": "6_git@1"
+        },
+        {
+          "command": "ideaGit.unshelvePick",
+          "group": "6_git@2"
+        },
+        {
+          "command": "ideaGit.remotesManage",
+          "group": "7_git@1"
+        },
+        {
+          "command": "ideaGit.cloneRepo",
+          "group": "7_git@2"
+        }
+      ],
+      "explorer/context": [
+        {
+          "submenu": "ideaGit.fileMenu",
+          "group": "ideaGit@1",
+          "when": "ideaGit.repository"
+        }
+      ],
+      "editor/title/context": [
+        {
+          "submenu": "ideaGit.fileMenu",
+          "group": "ideaGit@1",
+          "when": "ideaGit.repository"
         }
       ]
     },
@@ -1151,13 +1271,19 @@
           "description": "%cfg.ideaGit.ai.language%"
         }
       }
-    }
+    },
+    "submenus": [
+      {
+        "id": "ideaGit.fileMenu",
+        "label": "Git"
+      }
+    ]
   },
   "scripts": {
     "build": "node scripts/build.js",
     "compile": "node scripts/build.js",
     "vscode:prepublish": "node scripts/build.js",
-    "test": "node scripts/build.js && node --test test/parsers.test.js test/smoke.test.js",
+    "test": "node scripts/build.js && node --test test/*.test.js",
     "make-sample": "node scripts/make-sample.js",
     "package": "npx --yes @vscode/vsce package --out dist/"
   }

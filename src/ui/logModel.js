@@ -1,0 +1,118 @@
+'use strict';
+
+function tabKey(repo, branch, filter = {}) {
+  const summary = { ...filter };
+  delete summary.maxCount;
+  delete summary.skip;
+  return `${repo.root}::${branch}::${JSON.stringify(summary)}`;
+}
+
+function smartDate(value, now = new Date()) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const day = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  if (day === start) return `Today ${time}`;
+  if (day === start - 86400000) return `Yesterday ${time}`;
+  return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${time}`;
+}
+
+function aggregateRefs(repos, isFavorite) {
+  const groups = [{ title: 'HEAD', kind: 'scope', items: [] }];
+  const favorites = [];
+  const local = [];
+  const remotes = new Map();
+  const tags = [];
+  for (const repo of repos) {
+    const decorate = (item, kind) => ({
+      ...item,
+      kind,
+      repoRoot: repo.root,
+      repoName: repo.name,
+      filterVal: `${repo.root}::${item.name}`,
+      favorite: isFavorite(repo.root, item.name),
+    });
+    local.push({ ...decorate({ name: repo.state.branch || 'HEAD', isCurrent: true }, 'head'), filterVal: `${repo.root}::__CURRENT__` });
+    for (const ref of repo.state.refs.local || []) {
+      const item = decorate(ref, 'local');
+      local.push(item);
+      if (item.favorite) favorites.push(item);
+    }
+    for (const ref of repo.state.refs.remote || []) {
+      const item = decorate(ref, 'remote');
+      const remoteName = ref.name.split('/')[0] || 'remote';
+      if (!remotes.has(remoteName)) remotes.set(remoteName, []);
+      remotes.get(remoteName).push(item);
+      if (item.favorite) favorites.push(item);
+    }
+    for (const ref of repo.state.refs.tags || []) tags.push(decorate(ref, 'tag'));
+  }
+  const byName = (a, b) => Number(b.favorite) - Number(a.favorite) || a.name.localeCompare(b.name) || a.repoName.localeCompare(b.repoName);
+  groups[0].items = local.filter((x) => x.kind === 'head');
+  groups.push({ title: 'Favorites', kind: 'favorite', items: favorites.sort(byName) });
+  groups.push({ title: 'Local', kind: 'local', items: local.filter((x) => x.kind !== 'head').sort(byName) });
+  for (const [name, items] of remotes) groups.push({ title: `Remote / ${name}`, kind: 'remote', items: items.sort(byName) });
+  groups.push({ title: 'Tags', kind: 'tag', items: tags.sort(byName) });
+  return groups;
+}
+
+function buildDirectoryTree(files) {
+  const root = { label: '', path: '', children: [], files: [] };
+  for (const file of files) {
+    const parts = file.path.split('/');
+    let node = root;
+    let prefix = '';
+    for (const part of parts.slice(0, -1)) {
+      prefix = prefix ? `${prefix}/${part}` : part;
+      let child = node.children.find((x) => x.label === part);
+      if (!child) {
+        child = { label: part, path: prefix, children: [], files: [] };
+        node.children.push(child);
+      }
+      node = child;
+    }
+    node.files.push(file);
+  }
+  const sort = (node) => {
+    node.children.sort((a, b) => a.label.localeCompare(b.label));
+    node.files.sort((a, b) => a.path.localeCompare(b.path));
+    node.children.forEach(sort);
+  };
+  sort(root);
+  return root;
+}
+
+function computeGraph(commits) {
+  let active = [];
+  const positions = new Map(commits.map((c, i) => [`${c.repoRoot || ''}:${c.sha}`, i]));
+  return commits.map((commit, index) => {
+    const key = `${commit.repoRoot || ''}:${commit.sha}`;
+    const found = active.map((x, i) => x && x.key === key ? i : -1).filter((i) => i >= 0);
+    const lane = found.length ? found[0] : Math.max(0, active.findIndex((x) => !x));
+    const before = active.slice();
+    if (!active.length) active = [];
+    while (active.length <= lane) active.push(null);
+    const next = active.map((x, i) => found.includes(i) ? null : x);
+    const edges = [];
+    before.forEach((item, i) => {
+      if (item && !found.includes(i)) edges.push({ from: i, to: i, color: item.color, top: true });
+    });
+    const parents = commit.parents || [];
+    parents.forEach((parent, parentIndex) => {
+      const parentKey = `${commit.repoRoot || ''}:${parent}`;
+      const targetLane = parentIndex === 0 ? lane : next.findIndex((x) => !x);
+      const existing = next.findIndex((x) => x && x.key === parentKey);
+      const to = existing >= 0 ? existing : targetLane;
+      while (next.length <= to) next.push(null);
+      if (existing < 0) next[to] = { key: parentKey, color: (lane + parentIndex) % 8 };
+      const distance = (positions.get(parentKey) || index + 1) - index;
+      edges.push({ from: lane, to, color: (lane + parentIndex) % 8, bottom: true, long: distance > 20 });
+    });
+    active = next;
+    return { lane, lanes: Math.max(1, before.length, next.length, lane + 1), edges, isMerge: parents.length > 1 };
+  });
+}
+
+module.exports = { tabKey, smartDate, aggregateRefs, buildDirectoryTree, computeGraph };

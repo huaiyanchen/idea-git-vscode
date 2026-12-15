@@ -30,6 +30,7 @@ async function activate(extCtx) {
   const branchesProvider = new BranchesTreeProvider(ctx);
   const shelfProvider = new ShelfTreeProvider(ctx);
   const sidebarLog = new SidebarLogViewProvider(ctx);
+  const panelLog = new SidebarLogViewProvider(ctx, true);
   const commitPanel = new CommitPanelProvider(ctx, () => openPushDialog(ctx));
 
   extCtx.subscriptions.push(
@@ -37,6 +38,7 @@ async function activate(extCtx) {
     vscode.window.registerFileDecorationProvider(decorations),
     vscode.window.registerWebviewViewProvider('ideaGit.commit', commitPanel, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.window.registerWebviewViewProvider('ideaGit.log', sidebarLog, { webviewOptions: { retainContextWhenHidden: true } }),
+    vscode.window.registerWebviewViewProvider('ideaGit.panelLog', panelLog, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.window.registerTreeDataProvider('ideaGit.branches', branchesProvider),
     vscode.window.registerTreeDataProvider('ideaGit.shelf', shelfProvider),
     blobProvider,
@@ -62,13 +64,14 @@ async function activate(extCtx) {
     commitPanel.refresh();
     branchesProvider.refresh();
     shelfProvider.refresh();
-    if (ev.headChanged) sidebarLog.refresh();
+    if (ev.headChanged) { sidebarLog.refresh(); panelLog.refresh(); }
   });
 
   ctx.on('activeRepoChanged', () => {
     updateContextKeys();
     statusBar.update();
     sidebarLog.refresh();
+    panelLog.refresh();
   });
 
   registerAllCommands(extCtx, {

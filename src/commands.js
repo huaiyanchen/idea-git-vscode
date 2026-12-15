@@ -10,6 +10,8 @@ const { openInteractiveRebaseDialog } = require('./ui/rebaseDialog');
 const { openPartialCommitDialog } = require('./ui/hunkDialog');
 const { getConfig, normalizeRel, shortSha } = require('./util');
 const { DEFAULT_CL_ID } = require('./context');
+const { runGit } = require('./git/cli');
+const { openSelectionHistory } = require('./ui/selectionHistory');
 
 function registerAllCommands(extCtx, services) {
   const { ctx, commitPanel, branchesProvider, shelfProvider, sidebarLog, logManager, blame, output } = services;
@@ -50,6 +52,15 @@ function registerAllCommands(extCtx, services) {
     return { repo, relPath: normalizeRel(path.relative(repo.root, uri.fsPath)), absPath: uri.fsPath };
   };
 
+  const pickBranch = async (repo, placeHolder) => {
+    const refs = [...repo.state.refs.local, ...repo.state.refs.remote, ...repo.state.refs.tags];
+    const pick = await vscode.window.showQuickPick(
+      refs.map((branch) => ({ label: branch.name, description: branch.kind, branch })),
+      { placeHolder, matchOnDescription: true }
+    );
+    return pick && pick.branch;
+  };
+
   const doSmartCheckout = async (repo, refName, isRemote = false) => {
     try {
       await actions.checkoutRef(repo, refName, { createLocalFromRemote: isRemote });
@@ -87,7 +98,7 @@ function registerAllCommands(extCtx, services) {
   /* ──────────────────────── Tool Windows & Popups ──────────────────────── */
 
   reg('ideaGit.openCommitToolWindow', () => vscode.commands.executeCommand('ideaGit.commit.focus'));
-  reg('ideaGit.openGitToolWindow', () => vscode.commands.executeCommand('ideaGit.log.focus'));
+  reg('ideaGit.openGitToolWindow', () => vscode.commands.executeCommand('ideaGit.panelLog.focus'));
   reg('ideaGit.commitDialog', async () => {
     await vscode.commands.executeCommand('ideaGit.commit.focus');
     commitPanel.focusCommitBox();
@@ -206,6 +217,13 @@ function registerAllCommands(extCtx, services) {
     const f = resolveActiveFile(arg);
     if (f) await actions.stageFiles(f.repo, [f.relPath]);
   });
+  reg('ideaGit.commitFile', async (arg) => {
+    const f = resolveActiveFile(arg);
+    if (!f) return;
+    ctx.setActiveRepo(f.repo);
+    await vscode.commands.executeCommand('ideaGit.commit.focus');
+    await commitPanel.focusFilesForCommit([{ repoRoot: f.repo.root, relPath: f.relPath }]);
+  });
   reg('ideaGit.unstage', async (arg) => {
     const f = resolveActiveFile(arg);
     if (f) await actions.unstageFiles(f.repo, [f.relPath]);
@@ -271,6 +289,18 @@ function registerAllCommands(extCtx, services) {
     const right = vscode.Uri.file(f.absPath);
     await vscode.commands.executeCommand('vscode.diff', left, right, `${path.basename(f.relPath)} (${shortSha(pick.sha)} ↔ Working Tree)`);
   });
+  reg('ideaGit.compareWithBranchOrTag', async (arg) => {
+    const f = resolveActiveFile(arg);
+    if (!f) return;
+    const branch = await pickBranch(f.repo, `Compare ${f.relPath} with branch or tag`);
+    if (!branch) return;
+    await vscode.commands.executeCommand('vscode.diff', makeBlobUri(f.repo.root, branch.name, f.relPath), vscode.Uri.file(f.absPath), `${path.basename(f.relPath)} (${branch.name} ↔ Working Tree)`);
+  });
+  reg('ideaGit.showCurrentRevision', async (arg) => {
+    const f = resolveActiveFile(arg);
+    if (!f) return;
+    await vscode.window.showTextDocument(makeBlobUri(f.repo.root, 'HEAD', f.relPath), { preview: true });
+  });
   reg('ideaGit.diffCommitFile', async (arg) => {
     if (!arg?.repo || !arg?.sha || !arg?.file) return;
     const { repo, sha, file } = arg;
@@ -291,7 +321,7 @@ function registerAllCommands(extCtx, services) {
     if (!f) return;
     await logManager.openTab(f.repo, '__ALL__', { paths: f.relPath });
   });
-  reg('ideaGit.fileHistorySelection', async () => {
+  reg('ideaGit.fileHistorySelection', async (arg) => {
     const ed = vscode.window.activeTextEditor;
     if (!ed || ed.document.uri.scheme !== 'file') return;
     const repo = ctx.repoForFile(ed.document.uri.fsPath);
@@ -299,9 +329,7 @@ function registerAllCommands(extCtx, services) {
     const rel = normalizeRel(path.relative(repo.root, ed.document.uri.fsPath));
     const start = ed.selection.start.line + 1;
     const end = ed.selection.end.line + 1;
-    const text = await repo.getSelectionHistory(rel, start, end);
-    const doc = await vscode.workspace.openTextDocument({ content: text || '无选中行历史记录。', language: 'diff' });
-    await vscode.window.showTextDocument(doc, { preview: true });
+    await openSelectionHistory(repo, rel, start, end);
   });
 
   reg('ideaGit.blameToggle', () => {
@@ -396,8 +424,8 @@ function registerAllCommands(extCtx, services) {
 
   /* ──────────────────────── Sync: Push / Pull / Fetch / Update Project ──────────────────────── */
 
-  reg('ideaGit.pushDialog', async (arg) => openPushDialog(ctx, arg?.repo || null, arg?.sha || ''));
-  reg('ideaGit.push', (arg) => openPushDialog(ctx, arg?.repo || null));
+  reg('ideaGit.pushDialog', async (arg) => openPushDialog(ctx, (await pickRepo(arg)) || null, arg?.sha || ''));
+  reg('ideaGit.push', async (arg) => openPushDialog(ctx, (await pickRepo(arg)) || null));
   reg('ideaGit.pushCurrent', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
@@ -501,6 +529,34 @@ function registerAllCommands(extCtx, services) {
     await actions.createBranch(repo, name.trim(), startPoint, true);
     vscode.window.showInformationMessage(`已创建并切换到分支 ${name.trim()}`);
   });
+  reg('ideaGit.resetHeadDialog', async (arg) => {
+    const repo = await pickRepo(arg);
+    if (!repo) return;
+    const mode = await vscode.window.showQuickPick(
+      ['Soft', 'Mixed', 'Keep', 'Hard'].map((label) => ({ label: label + ' Reset', value: label.toLowerCase() })),
+      { placeHolder: 'Reset HEAD — choose reset mode' }
+    );
+    if (!mode) return;
+    const target = await vscode.window.showInputBox({ prompt: 'Target ref (commit, branch or tag)', value: arg?.sha || 'HEAD~1' });
+    if (!target) return;
+    if (mode.value === 'hard') {
+      const confirm = await vscode.window.showWarningMessage(`Hard reset ${repo.name} to ${target}? Uncommitted changes will be lost.`, { modal: true }, 'Hard Reset');
+      if (confirm !== 'Hard Reset') return;
+    }
+    await actions.resetBranch(repo, target, mode.value);
+    await repo.refresh();
+  });
+  reg('ideaGit.cloneRepo', async () => {
+    const url = await vscode.window.showInputBox({ prompt: 'Git repository URL', placeHolder: 'https://github.com/user/repo.git' });
+    if (!url) return;
+    const target = await vscode.window.showOpenDialog({ canSelectFiles: false, canSelectFolders: true, canSelectMany: false, openLabel: 'Clone into this directory' });
+    if (!target?.length) return;
+    const folderName = path.basename(url.replace(/[\\/]+$/, '').replace(/\.git$/, '')) || 'repository';
+    const destination = path.join(target[0].fsPath, folderName);
+    await runGit(target[0].fsPath, ['clone', url, destination]);
+    const open = await vscode.window.showInformationMessage(`Cloned ${folderName}. Open the repository?`, 'Open', 'Open in New Window');
+    if (open) await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(destination), { forceNewWindow: open === 'Open in New Window' });
+  });
   reg('ideaGit.branchDelete', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
@@ -524,15 +580,19 @@ function registerAllCommands(extCtx, services) {
   });
   reg('ideaGit.branchMerge', async (arg) => {
     const repo = await pickRepo(arg);
-    if (!repo || !arg?.branch) return;
-    await actions.mergeBranch(repo, arg.branch.name);
-    vscode.window.showInformationMessage(`已将 ${arg.branch.name} 合并进 ${repo.state.branch}`);
+    if (!repo) return;
+    const branch = arg?.branch || await pickBranch(repo, `Merge branch into ${repo.state.branch}`);
+    if (!branch) return;
+    await actions.mergeBranch(repo, branch.name);
+    vscode.window.showInformationMessage(`已将 ${branch.name} 合并进 ${repo.state.branch}`);
   });
   reg('ideaGit.branchRebase', async (arg) => {
     const repo = await pickRepo(arg);
-    if (!repo || !arg?.branch) return;
-    await actions.rebaseBranch(repo, arg.branch.name, { autostash: true });
-    vscode.window.showInformationMessage(`已将 ${repo.state.branch} 变基到 ${arg.branch.name}`);
+    if (!repo) return;
+    const branch = arg?.branch || await pickBranch(repo, `Rebase ${repo.state.branch} onto`);
+    if (!branch) return;
+    await actions.rebaseBranch(repo, branch.name, { autostash: true });
+    vscode.window.showInformationMessage(`已将 ${repo.state.branch} 变基到 ${branch.name}`);
   });
   reg('ideaGit.branchPullMerge', async (arg) => {
     const repo = await pickRepo(arg);

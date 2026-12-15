@@ -3,720 +3,94 @@
 const path = require('path');
 const vscode = require('vscode');
 const { getMessages, getLocale } = require('../i18n');
-const { getNonce, shortSha, formatDate, relativeTime } = require('../util');
+const { getNonce, shortSha, formatDate } = require('../util');
+const { tabKey, smartDate, aggregateRefs, buildDirectoryTree, computeGraph } = require('./logModel');
+const LANE_COLORS = ['#4ea1ff','#62c554','#c678dd','#e5c07b','#e06c75','#56b6c2','#d19a66','#98c379'];
 
-const LANE_COLORS = ['#4ea1ff', '#62c554', '#c678dd', '#e5c07b', '#e06c75', '#56b6c2', '#d19a66', '#98c379'];
-
-function buildGraphSvg(graphPrefix, isMerge, rowHeight = 22) {
-  const raw = String(graphPrefix || '');
-  const lanes = Math.max(1, Math.ceil(raw.length / 2));
-  const width = lanes * 12 + 6;
-  const cy = Math.floor(rowHeight / 2);
-  const elems = [];
-
-  for (let i = 0; i < raw.length; i++) {
-    const ch = raw[i];
-    if (ch === ' ') continue;
-    const lane = Math.floor(i / 2);
-    const cx = lane * 12 + 8;
-    const color = LANE_COLORS[lane % LANE_COLORS.length];
-
-    if (ch === '*') {
-      elems.push(`<line x1="${cx}" y1="0" x2="${cx}" y2="${rowHeight}" stroke="${color}" stroke-width="1.5" opacity="0.45"/>`);
-      if (isMerge) {
-        elems.push(`<circle cx="${cx}" cy="${cy}" r="3.5" fill="var(--vscode-editor-background)" stroke="${color}" stroke-width="2"/>`);
-      } else {
-        elems.push(`<circle cx="${cx}" cy="${cy}" r="3.5" fill="${color}"/>`);
-      }
-    } else if (ch === '|') {
-      elems.push(`<line x1="${cx}" y1="0" x2="${cx}" y2="${rowHeight}" stroke="${color}" stroke-width="1.5"/>`);
-    } else if (ch === '/') {
-      const nextCx = (lane + 1) * 12 + 8;
-      elems.push(`<line x1="${nextCx}" y1="0" x2="${cx}" y2="${rowHeight}" stroke="${color}" stroke-width="1.5"/>`);
-    } else if (ch === '\\') {
-      const nextCx = (lane + 1) * 12 + 8;
-      elems.push(`<line x1="${cx}" y1="0" x2="${nextCx}" y2="${rowHeight}" stroke="${color}" stroke-width="1.5"/>`);
-    } else if (ch === '_' || ch === '-') {
-      elems.push(`<line x1="${cx - 6}" y1="${cy}" x2="${cx + 6}" y2="${cy}" stroke="${color}" stroke-width="1.5"/>`);
+function buildGraphSvg(layout) {
+  const height = 22, width = Math.max(16, layout.lanes * 12 + 8), cy = 11;
+  const elements = [];
+  for (const edge of layout.edges) {
+    const x1 = edge.from * 12 + 7, x2 = edge.to * 12 + 7, color = LANE_COLORS[edge.color % 8];
+    if (edge.long) {
+      elements.push(`<text class="long-edge" x="${x2 - 3}" y="19" fill="${color}" font-size="12">↓</text>`);
+      continue;
     }
+    const y1 = edge.top ? 0 : cy, y2 = edge.bottom ? height : cy;
+    if (y1 === y2) continue;
+    const mid = (y1 + y2) / 2;
+    elements.push(`<path d="M${x1} ${y1} C${x1} ${mid},${x2} ${mid},${x2} ${y2}" fill="none" stroke="${color}" stroke-width="1.5"/>`);
   }
-  return `<svg class="gsvg" width="${width}" height="${rowHeight}" viewBox="0 0 ${width} ${rowHeight}">${elems.join('')}</svg>`;
+  const cx = layout.lane * 12 + 7;
+  elements.push(`<circle cx="${cx}" cy="${cy}" r="3.5" fill="${layout.isMerge ? 'var(--vscode-editor-background)' : LANE_COLORS[layout.lane % 8]}" stroke="${LANE_COLORS[layout.lane % 8]}" stroke-width="1.5"/>`);
+  return `<svg class="gsvg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${elements.join('')}</svg>`;
 }
 
-const LOG_CLIENT_JS = `
+const LOG_CLIENT_JS = String.raw`
 (function initLogPanel(rootDoc, api) {
   const doc = rootDoc || document;
   const vscode = api || (typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : { postMessage() {} });
+  const state = { i18n:{},commits:[],branchGroups:[],filter:{text:'',regex:false,matchCase:false,noMerges:false,branch:'__ALL__',author:'',since:'',until:'',paths:''},selectedShas:[],activeSha:'',showLongEdges:false,loading:false,repoRoots:[] };
+  const t=(k,f)=>(state.i18n&&state.i18n[k])||f||k;
+  const listEl=doc.getElementById('commitList'),branchTreeEl=doc.getElementById('branchTree'),filesEl=doc.getElementById('cfiles'),detailsEl=doc.getElementById('cdetails'),popoverEl=doc.getElementById('logPopover');
+  function closePop(){if(popoverEl){popoverEl.style.display='none';popoverEl.innerHTML='';}}
+  function openPop(items,x,y){if(!popoverEl)return;popoverEl.innerHTML='';if(items.length>8){const search=doc.createElement('input');search.placeholder='Search…';search.oninput=()=>{for(const el of popoverEl.querySelectorAll('.pop-item'))el.style.display=el.textContent.toLowerCase().includes(search.value.toLowerCase())?'block':'none'};popoverEl.appendChild(search)}for(const it of items){const el=doc.createElement('div');el.className=it.sep?'pop-sep':'pop-item';el.textContent=it.label||'';if(!it.sep)el.onclick=(e)=>{e.stopPropagation();closePop();if(it.onClick)it.onClick()};popoverEl.appendChild(el)}popoverEl.style.display='block';popoverEl.style.left='0';popoverEl.style.top='0';const r=popoverEl.getBoundingClientRect();popoverEl.style.left=Math.max(4,Math.min(x,window.innerWidth-r.width-4))+'px';popoverEl.style.top=Math.max(4,Math.min(y,window.innerHeight-r.height-4))+'px';}
+  function emitFilter(){vscode.postMessage({type:'filter',filter:state.filter});updateFilterPills()}
+  function updateFilterPills(){const all=t('logAll','All');const branch=state.filter.branch==='__ALL__'?all:state.filter.branch.split('::').pop();const el=doc.getElementById('pillBranch');el.textContent=t('logBranchPrefix','Branch: ')+branch;doc.getElementById('clearBranch').style.display=state.filter.branch==='__ALL__'?'none':'inline';doc.getElementById('pillUser').textContent=t('logUserPrefix','User: ')+(state.filter.author||all);doc.getElementById('pillDate').textContent=t('logDatePrefix','Date: ')+(state.filter.since||state.filter.until?(state.filter.since||'…')+'~'+(state.filter.until||'…'):all);doc.getElementById('pillPath').textContent=t('logPathPrefix','Paths: ')+(state.filter.paths||all);for(const [id,key] of [['togRegex','regex'],['togCase','matchCase'],['togNoMerge','noMerges']])doc.getElementById(id).classList.toggle('on',!!state.filter[key])}
+  function renderBranches(){if(!branchTreeEl)return;branchTreeEl.innerHTML='';const q=doc.getElementById('branchSearch').value.toLowerCase();const scope=[{name:t('logAllBranches','All Branches'),filterVal:'__ALL__',kind:'scope'},...state.branchGroups.flatMap(g=>g.kind==='scope'?g.items:[])];for(const group of [{title:t('logScope','Scope'),kind:'scope',items:scope},...state.branchGroups.filter(g=>g.kind!=='scope')]){const items=group.items.filter(b=>!q||b.name.toLowerCase().includes(q)||(b.repoName||'').toLowerCase().includes(q));if(!items.length)continue;const h=doc.createElement('div');h.className='bsec';h.textContent=group.title+(group.kind==='scope'?'':' ('+items.length+')');branchTreeEl.appendChild(h);for(const b of items){const row=doc.createElement('div');row.className='brow'+(state.filter.branch===b.filterVal?' active':'');row.innerHTML='<span class="bname"></span><span class="repo"></span>';row.querySelector('.bname').textContent=(b.favorite?'★ ':'')+(b.isCurrent?'● ':'')+b.name;row.querySelector('.repo').textContent=b.repoName?'('+b.repoName+')':'';row.onclick=()=>{state.filter.branch=b.filterVal;emitFilter();renderBranches()};row.oncontextmenu=(e)=>{e.preventDefault();if(b.repoRoot)openPop([{label:t('ctxCheckout','Checkout'),onClick:()=>actBranch('ideaGit.branchCheckout',b)},{label:t('ctxMergeCurrent','Merge into Current'),onClick:()=>actBranch('ideaGit.branchMerge',b)},{label:t('ctxRebaseOnto','Rebase onto '),onClick:()=>actBranch('ideaGit.branchRebase',b)},{label:t('ctxToggleFav','Toggle Favorite'),onClick:()=>actBranch('ideaGit.branchToggleFavorite',b)}],e.clientX,e.clientY)};branchTreeEl.appendChild(row)}}}
+  function actBranch(command,b){vscode.postMessage({type:'branchAction',command,branch:b})}
+  function selectCommit(c,e){const id=c.repoRoot+'::'+c.sha;if(e&&(e.ctrlKey||e.metaKey)){state.selectedShas=state.selectedShas.includes(id)?state.selectedShas.filter(x=>x!==id):[...state.selectedShas,id]}else state.selectedShas=[id];state.activeSha=id;paintSelection();vscode.postMessage({type:'selectCommit',sha:c.sha,repoRoot:c.repoRoot,shas:state.selectedShas})}
+  function paintSelection(){for(const row of listEl.querySelectorAll('.crow'))row.classList.toggle('sel',state.selectedShas.includes(row.dataset.id));doc.getElementById('selStatus').textContent=state.selectedShas.length>1?state.selectedShas.length+' selected':''}
+  function renderCommits(){listEl.innerHTML='';if(!state.commits.length){listEl.innerHTML='<div class="empty">'+t('logNoCommits','No matching commits')+'</div>';return}for(const c of state.commits){const row=doc.createElement('div');row.className='crow'+(c.isMerge?' merge':'')+(state.selectedShas.includes(c.repoRoot+'::'+c.sha)?' sel':'');row.dataset.id=c.repoRoot+'::'+c.sha;row.innerHTML='<span class="gcol">'+(c.svg||'')+'</span><span class="csubj"></span><span class="crefs"></span><span class="cauth"></span><span class="cdate"></span>';row.querySelector('.csubj').textContent=c.subject;row.querySelector('.cauth').textContent=c.authorName;row.querySelector('.cdate').textContent=c.smartDate;const refs=row.querySelector('.crefs');for(const r of (c.refs||[]).slice(0,3)){const el=doc.createElement('span');el.className='ref ref-'+r.type;el.textContent=r.label;refs.appendChild(el)}if(state.repoRoots.length>1){const el=doc.createElement('span');el.className='repo';el.textContent='('+c.repoName+')';refs.appendChild(el)}row.onclick=e=>selectCommit(c,e);row.oncontextmenu=e=>{e.preventDefault();selectCommit(c,null);openPop([{label:t('ctxCopySha','Copy Revision Number'),onClick:()=>vscode.postMessage({type:'commitAction',command:'ideaGit.commitCopySha',sha:c.sha,repoRoot:c.repoRoot})},{label:t('ctxCherryPick','Cherry-Pick'),onClick:()=>vscode.postMessage({type:'commitAction',command:'ideaGit.commitCherryPick',sha:c.sha,repoRoot:c.repoRoot})},{label:t('ctxRevert','Revert'),onClick:()=>vscode.postMessage({type:'commitAction',command:'ideaGit.commitRevert',sha:c.sha,repoRoot:c.repoRoot})}],e.clientX,e.clientY)};listEl.appendChild(row)}}
+  function renderFileNode(node,container,depth){for(const dir of node.children){const title=doc.createElement('div');title.className='fdir';title.style.paddingLeft=(depth*12+8)+'px';title.textContent='▾ '+dir.label;container.appendChild(title);renderFileNode(dir,container,depth+1)}for(const f of node.files){const row=doc.createElement('div');row.className='frow';row.style.paddingLeft=(depth*12+8)+'px';row.innerHTML='<span class="fst">'+f.status+'</span><span class="fpath"></span>';row.querySelector('.fpath').textContent=f.path.split('/').pop();row.title=f.path;row.onclick=()=>vscode.postMessage({type:'diffCommitFile',sha:f.sha,repoRoot:f.repoRoot,file:f});container.appendChild(row)}}
+  function renderDetails(detail){filesEl.innerHTML='';detailsEl.innerHTML='';if(!detail){filesEl.innerHTML='<div class="empty">Select commit to view changes</div>';return}renderFileNode(detail.fileTree,filesEl,0);detailsEl.innerHTML='<div class="d-msg"></div><div class="d-meta"></div>';detailsEl.querySelector('.d-msg').textContent=detail.body||detail.subject;detailsEl.querySelector('.d-meta').textContent=detail.short+' · '+detail.authorName+' · '+detail.commitDateStr}
+  const bind=(id,fn)=>{const el=doc.getElementById(id);if(el)el.onclick=fn};
+  bind('pillBranch',e=>{e.stopPropagation();const items=[{label:t('logAll','All'),onClick:()=>{state.filter.branch='__ALL__';emitFilter();renderBranches()}},...state.branchGroups.filter(g=>g.kind!=='scope').flatMap(g=>g.items).map(b=>({label:(gTitle(b))+' '+b.name+' ('+b.repoName+')',onClick:()=>{state.filter.branch=b.filterVal;emitFilter();renderBranches()}}))];openPop(items,e.clientX,e.clientY)});
+  function gTitle(b){return b.kind==='tag'?'Tag':b.kind==='remote'?'Remote':'Branch'}
+  bind('clearBranch',e=>{e.stopPropagation();state.filter.branch='__ALL__';emitFilter();renderBranches()});
+  for(const [id,key] of [['togRegex','regex'],['togCase','matchCase'],['togNoMerge','noMerges']])bind(id,()=>{state.filter[key]=!state.filter[key];emitFilter()});
+  bind('pillUser',()=>vscode.postMessage({type:'requestAuthors'}));bind('pillPath',()=>vscode.postMessage({type:'promptPath'}));bind('pillDate',e=>openPop([{label:'Today',onClick:()=>{state.filter.since=new Date().toISOString().slice(0,10);emitFilter()}},{label:'Last 7 Days',onClick:()=>{state.filter.since=new Date(Date.now()-7*86400000).toISOString().slice(0,10);emitFilter()}},{label:'Clear Date',onClick:()=>{state.filter.since='';state.filter.until='';emitFilter()}}],e.clientX,e.clientY));
+  bind('btnClear',()=>{state.filter={text:'',regex:false,matchCase:false,noMerges:false,branch:'__ALL__',author:'',since:'',until:'',paths:''};doc.getElementById('searchInput').value='';emitFilter();renderBranches()});bind('btnEye',e=>openPop([{label:(state.showLongEdges?'✓ ':'')+'Show Long Edges',onClick:()=>{state.showLongEdges=!state.showLongEdges;doc.body.classList.toggle('hide-long',!state.showLongEdges)}}],e.clientX,e.clientY));
+  doc.getElementById('searchInput').oninput=e=>{state.filter.text=e.target.value;clearTimeout(state.searchTimer);state.searchTimer=setTimeout(emitFilter,250)};doc.getElementById('branchSearch').oninput=renderBranches;
+  listEl.onscroll=()=>{closePop();if(listEl.scrollTop+listEl.clientHeight>=listEl.scrollHeight-20&&!state.loading){state.loading=true;vscode.postMessage({type:'loadMore'})}};
+  doc.addEventListener('click',closePop);
+  function onHostMessage(msg){if(!msg)return;if(msg.type==='data'){state.i18n=msg.i18n||state.i18n;state.commits=msg.append?state.commits.concat(msg.commits||[]):msg.commits||[];state.branchGroups=msg.branchGroups||[];state.repoRoots=msg.repoRoots||[];state.filter={...state.filter,...(msg.filter||{})};state.loading=false;updateFilterPills();renderBranches();renderCommits()}else if(msg.type==='details')renderDetails(msg.detail);else if(msg.type==='authors')openPop([{label:'All Authors',onClick:()=>{state.filter.author='';emitFilter()}},...(msg.authors||[]).map(a=>({label:a.name+' ('+a.count+')',onClick:()=>{state.filter.author=a.name;emitFilter()}}))],200,30);else if(msg.type==='setPath'){state.filter.paths=msg.paths;emitFilter()}}
+  if(typeof window!=='undefined')window.addEventListener('message',e=>onHostMessage(e.data));
+  renderDetails(null);
+  return {state,onHostMessage,renderCommits,renderBranches,selectCommit,openPop};
+})`;
 
-  const state = {
-    compact: false,
-    i18n: {},
-    commits: [],
-    refs: { local: [], remote: [], tags: [] },
-    favorites: [],
-    repoRoot: '',
-    currentBranch: '',
-    headOid: '',
-    filter: { text: '', regex: false, matchCase: false, noMerges: false, branch: '__ALL__', author: '', since: '', until: '', paths: '' },
-    selectedShas: [],
-    activeSha: '',
-    activeDetails: null,
-    branchSearch: '',
-  };
+function renderLogHtml(nonce, compact = false, widths = null) {
+  const m=getMessages();
+  return `<!DOCTYPE html><html lang="${getLocale()==='zh'?'zh-CN':'en'}"><head><meta charset="UTF-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'"><style>
+  *{box-sizing:border-box}html,body{margin:0;height:100%;font:12px var(--vscode-font-family);color:var(--vscode-foreground);background:var(--vscode-editor-background);overflow:hidden}.root{height:100%;display:flex;flex-direction:column}.bar{display:flex;gap:5px;align-items:center;padding:5px 8px;border-bottom:1px solid var(--vscode-panel-border)}input{background:var(--vscode-input-background);color:var(--vscode-input-foreground);border:1px solid var(--vscode-input-border);outline:none}.pill,.tog{background:transparent;border:0;color:var(--vscode-descriptionForeground);cursor:pointer;padding:3px 5px}.pill:hover{background:var(--vscode-toolbar-hoverBackground)}.tog.on{color:var(--vscode-focusBorder)}.spacer{flex:1}.main{display:grid;grid-template-columns:var(--left-width,210px) 5px minmax(260px,1fr) 5px var(--right-width,320px);flex:1;min-height:0}.b-pane,.r-pane{display:flex;flex-direction:column;min-width:0;overflow:hidden}.c-pane{overflow:auto}.b-pane{border-right:1px solid var(--vscode-panel-border)}.r-pane{border-left:1px solid var(--vscode-panel-border)}#branchSearch{margin:6px;padding:4px}#branchTree,#cfiles{overflow:auto;flex:1}.bsec{padding:7px 8px 3px;color:var(--vscode-descriptionForeground);font-size:10px;text-transform:uppercase}.brow{display:flex;padding:4px 10px;cursor:pointer;gap:5px}.brow:hover,.brow.active{background:var(--vscode-list-activeSelectionBackground)}.bname{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.repo{color:var(--vscode-descriptionForeground);font-size:10px}.crow{height:23px;display:flex;align-items:center;gap:6px;padding:0 8px;white-space:nowrap;cursor:pointer}.crow:hover,.crow.sel{background:var(--vscode-list-activeSelectionBackground)}.crow.merge{color:var(--vscode-descriptionForeground)}.csubj{flex:1;min-width:120px;overflow:hidden;text-overflow:ellipsis}.crefs{display:flex;gap:3px}.ref{font-size:10px;padding:0 4px;border-radius:3px}.ref-head,.ref-local{color:#62c554;background:#62c55422}.ref-remote{color:#c678dd;background:#c678dd22}.ref-tag{color:#e5c07b;border:1px dashed #e5c07b}.cauth{width:140px;overflow:hidden;text-overflow:ellipsis;color:var(--vscode-descriptionForeground)}.cdate{width:132px;text-align:right;color:var(--vscode-descriptionForeground);font-variant-numeric:tabular-nums}.r-hdr{padding:7px 9px;border-bottom:1px solid var(--vscode-panel-border);font-weight:600}.fdir{padding:4px;color:var(--vscode-descriptionForeground)}.frow{display:flex;gap:6px;padding:4px 8px;cursor:pointer}.frow:hover{background:var(--vscode-list-hoverBackground)}.fst{color:#6897bb;font-weight:bold}#cdetails{border-top:1px solid var(--vscode-panel-border);padding:8px;max-height:40%;overflow:auto}.d-msg{white-space:pre-wrap}.d-meta{color:var(--vscode-descriptionForeground);margin-top:6px}.empty{padding:22px;text-align:center;color:var(--vscode-descriptionForeground)}#logPopover{display:none;position:fixed;z-index:99;min-width:220px;max-width:430px;max-height:360px;overflow:auto;background:var(--vscode-menu-background);color:var(--vscode-menu-foreground);border:1px solid var(--vscode-menu-border);box-shadow:0 5px 18px #0006;padding:4px}.pop-item{padding:6px 9px;cursor:pointer;white-space:nowrap}.pop-item:hover{background:var(--vscode-menu-selectionBackground)}.pop-sep{border-top:1px solid var(--vscode-panel-border);margin:4px}.splitter{cursor:col-resize;background:var(--vscode-panel-border)}.hide-long .long-edge{display:none}${compact?'.b-pane,.splitter{display:none}.main{grid-template-columns:1fr 5px var(--right-width,250px)}.cauth{display:none}':''}
+  </style></head><body><div class="root"><div class="bar"><input id="searchInput" placeholder="${m.logSearchPlaceholder}"><button class="tog" id="togRegex">.*</button><button class="tog" id="togCase">Cc</button><button class="tog" id="togNoMerge">⤵</button><button class="pill" id="pillBranch">${m.logBranchPrefix}${m.logAll}</button><button class="pill" id="clearBranch">×</button><button class="pill" id="pillUser"></button><button class="pill" id="pillDate"></button><button class="pill" id="pillPath"></button><span class="spacer"></span><span id="selStatus"></span><button class="pill" id="btnEye" title="View Options">◉</button><button class="pill" id="btnClear">✕</button></div><div class="main"><div class="b-pane"><input id="branchSearch" placeholder="${m.logBranchSearchPlaceholder}"><div id="branchTree"></div></div><div class="splitter" data-side="left"></div><div class="c-pane" id="commitList"></div><div class="splitter" data-side="right"></div><div class="r-pane"><div class="r-hdr">${m.logChangedFiles}</div><div id="cfiles"></div><div id="cdetails"></div></div></div></div><div id="logPopover"></div><script nonce="${nonce}">(${LOG_CLIENT_JS})();</script><script nonce="${nonce}">
+  (()=>{const saved=${JSON.stringify(widths || getPanelWidths())};for(const [k,v] of Object.entries(saved))document.documentElement.style.setProperty('--'+k+'-width',v+'px');let side='',sideStart=0,sideWidth=0;document.querySelectorAll('.splitter').forEach(el=>el.onmousedown=e=>{side=el.dataset.side;sideStart=e.clientX;sideWidth=parseInt(getComputedStyle(document.documentElement).getPropertyValue('--'+side+'-width'))||240;e.preventDefault()});document.onmousemove=e=>{if(!side)return;const delta=(e.clientX-sideStart)*(side==='right'?-1:1);document.documentElement.style.setProperty('--'+side+'-width',Math.max(140,Math.min(600,sideWidth+delta))+'px')};document.onmouseup=()=>{if(!side)return;const width=parseInt(getComputedStyle(document.documentElement).getPropertyValue('--'+side+'-width'));acquireVsCodeApi().postMessage({type:'persistWidths',side,width});side=''}})();
++  </script></body></html>`;
+}
 
-  const t = (k, fallback) => (state.i18n && state.i18n[k]) || fallback || k;
+function getPanelWidths(){try{return JSON.parse(process.env.IDEA_GIT_PANEL_WIDTHS||'{}')}catch{return {left:210,right:320}}}
 
-  const listEl = doc.getElementById('commitList');
-  const branchTreeEl = doc.getElementById('branchTree');
-  const filesEl = doc.getElementById('cfiles');
-  const detailsEl = doc.getElementById('cdetails');
-  const searchEl = doc.getElementById('searchInput');
-  const popoverEl = doc.getElementById('logPopover');
-  const statusEl = doc.getElementById('selStatus');
-
-  let searchTimer = null;
-
-  function closePop() {
-    if (popoverEl) { popoverEl.style.display = 'none'; popoverEl.innerHTML = ''; }
+class LogSession {
+  constructor(ctx, webview, repos, filter, compact=false, onDispose=null) { this.ctx=ctx;this.webview=webview;this.repos=repos;this.filter={text:'',regex:false,matchCase:false,noMerges:false,branch:'__ALL__',author:'',since:'',until:'',paths:'',...filter};this.compact=compact;this.disposed=false;this.req=0;this.count=200;this.onDispose=onDispose; }
+  repoFor(root){return this.repos.find(r=>r.root===root)||this.repos[0]}
+  async push(append=false){if(this.disposed)return;const filter={...this.filter,maxCount:this.count,graph:false};let selectedRepo=null;if(filter.branch&&filter.branch.includes('::')){const [root,...rest]=filter.branch.split('::');selectedRepo=this.repoFor(root);filter.branch=rest.join('::')}
+    const lists=await Promise.all((selectedRepo?[selectedRepo]:this.repos).map(async repo=>(await repo.getLog(filter)).map(c=>({...c,repoRoot:repo.root,repoName:repo.name}))));
+    const allCommits=lists.flat().sort((a,b)=>new Date(b.authorDate)-new Date(a.authorDate)).slice(0,this.count);const layouts=computeGraph(allCommits);allCommits.forEach((c,i)=>{c.short=shortSha(c.sha);c.smartDate=smartDate(c.authorDate);c.authorDateStr=formatDate(c.authorDate);c.commitDateStr=formatDate(c.commitDate);c.svg=buildGraphSvg(layouts[i])});const commits=append?allCommits.slice(this.previousCount||0):allCommits;this.previousCount=allCommits.length;
+    const branchGroups=aggregateRefs(this.repos,(root,name)=>this.ctx.isFavoriteBranch(root,name));this.webview.postMessage({type:'data',append,compact:this.compact,i18n:getMessages(),commits,branchGroups,repoRoots:this.repos.map(r=>r.root),filter:this.filter});
   }
-
-  function openPop(items, x, y) {
-    if (!popoverEl) return;
-    popoverEl.innerHTML = '';
-    for (const it of items) {
-      if (it.sep) {
-        const s = doc.createElement('div');
-        s.className = 'pop-sep';
-        if (it.label) s.textContent = it.label;
-        popoverEl.appendChild(s);
-        continue;
-      }
-      const d = doc.createElement('div');
-      d.className = 'pop-item';
-      d.textContent = it.label;
-      d.addEventListener('click', (e) => {
-        e.stopPropagation();
-        closePop();
-        if (it.onClick) it.onClick();
-      });
-      popoverEl.appendChild(d);
-    }
-    popoverEl.style.display = 'block';
-    popoverEl.style.left = Math.max(6, Math.min(x, 680)) + 'px';
-    popoverEl.style.top = Math.max(28, y) + 'px';
+  async handle(msg){if(!msg||this.disposed)return;if(msg.type==='filter'){this.filter={...this.filter,...msg.filter};this.count=200;await this.push();return}if(msg.type==='loadMore'){this.count+=200;await this.push(true);return}if(msg.type==='persistWidths'){const widths=this.ctx._loadState?.('ideaGit.logPanelWidths',{})||{};widths[msg.side]=msg.width;this.ctx._saveState?.('ideaGit.logPanelWidths',widths);return}const repo=this.repoFor(msg.repoRoot);if(!repo)return;
+    if(msg.type==='selectCommit'){const req=++this.req;const ids=msg.shas?.length?msg.shas:[`${repo.root}::${msg.sha}`];const selected=ids.map(id=>{const [root,sha]=id.split('::');return {repo:this.repoFor(root),sha}});const files=[];for(const item of selected){for(const f of await item.repo.getCommitFiles(item.sha))files.push({...f,repoRoot:item.repo.root,sha:item.sha})}const [body,branches,raw]=await Promise.all([repo.getCommitBody(msg.sha),repo.getBranchesContaining(msg.sha),repo.getLog({text:msg.sha,maxCount:1,graph:false})]);if(this.req!==req)return;const c=raw[0]||{};this.webview.postMessage({type:'details',detail:{sha:msg.sha,short:shortSha(msg.sha),subject:c.subject||'',body,authorName:c.authorName||'',commitDateStr:formatDate(c.commitDate),branches,files,fileTree:buildDirectoryTree(files)}});return}
+    if(msg.type==='requestAuthors'){const map=new Map();for(const r of this.repos)for(const a of await r.getAuthors())map.set(a.email,{...a,count:(map.get(a.email)?.count||0)+a.count});this.webview.postMessage({type:'authors',authors:[...map.values()]});return}
+    if(msg.type==='promptPath'){const p=await vscode.window.showInputBox({prompt:getLocale()==='zh'?'路径过滤（空格分隔，留空清除）':'Filter paths (space separated)',value:this.filter.paths});if(p!==undefined)this.webview.postMessage({type:'setPath',paths:p.trim()});return}
+    if(msg.type==='diffCommitFile'){await vscode.commands.executeCommand('ideaGit.diffCommitFile',{repo,sha:msg.sha,file:msg.file});return}
+    if(msg.type==='commitAction'||msg.type==='branchAction'){await vscode.commands.executeCommand(msg.command,{repo,sha:msg.sha,branch:msg.branch});await this.push()}
   }
-
-  function emitFilter() {
-    vscode.postMessage({ type: 'filter', filter: state.filter });
-    updateFilterPills();
-  }
-
-  function updateFilterPills() {
-    const setActive = (id, on) => {
-      const el = doc.getElementById(id);
-      if (el) el.classList.toggle('on', !!on);
-    };
-    setActive('togRegex', state.filter.regex);
-    setActive('togCase', state.filter.matchCase);
-    setActive('togNoMerge', state.filter.noMerges);
-
-    const allLbl = t('logAll', 'All');
-    const bPill = doc.getElementById('pillBranch');
-    if (bPill) bPill.textContent = t('logBranchPrefix', 'Branch: ') + (state.filter.branch === '__ALL__' ? allLbl : state.filter.branch);
-    const uPill = doc.getElementById('pillUser');
-    if (uPill) uPill.textContent = t('logUserPrefix', 'User: ') + (state.filter.author || allLbl);
-    const dPill = doc.getElementById('pillDate');
-    if (dPill) dPill.textContent = t('logDatePrefix', 'Date: ') + (state.filter.since || state.filter.until ? (state.filter.since || '…') + '~' + (state.filter.until || '…') : allLbl);
-    const pPill = doc.getElementById('pillPath');
-    if (pPill) pPill.textContent = t('logPathPrefix', 'Paths: ') + (state.filter.paths || allLbl);
-  }
-
-  function renderBranches() {
-    if (!branchTreeEl) return;
-    branchTreeEl.innerHTML = '';
-    const q = (state.branchSearch || '').toLowerCase();
-    const favSet = new Set(state.favorites || []);
-
-    const addSection = (title, items, kind) => {
-      const filtered = items.filter(it => !q || it.name.toLowerCase().includes(q));
-      if (!filtered.length && kind !== 'scope') return;
-      const hdr = doc.createElement('div');
-      hdr.className = 'bsec';
-      hdr.textContent = title + (kind !== 'scope' ? ' (' + filtered.length + ')' : '');
-      branchTreeEl.appendChild(hdr);
-      for (const b of filtered) {
-        const row = doc.createElement('div');
-        row.className = 'brow' + (state.filter.branch === b.filterVal ? ' active' : '');
-        row.dataset.name = b.name;
-        const badges = [];
-        if (b.behind > 0) badges.push('↓' + b.behind);
-        if (b.ahead > 0) badges.push('↑' + b.ahead);
-        row.innerHTML = '<span class="bname"></span><span class="bsub"></span>';
-        row.querySelector('.bname').textContent = (favSet.has(b.name) ? '★ ' : '') + (b.isCurrent ? '● ' : '') + b.name;
-        row.querySelector('.bsub').textContent = badges.join(' ');
-        row.addEventListener('click', () => {
-          state.filter.branch = b.filterVal;
-          emitFilter();
-          renderBranches();
-        });
-        if (kind === 'local' || kind === 'remote') {
-          row.addEventListener('contextmenu', (e) => {
-            e.preventDefault();
-            showBranchContextMenu(b, kind, e.clientX || 60, e.clientY || 80);
-          });
-        }
-        branchTreeEl.appendChild(row);
-      }
-    };
-
-    addSection(t('logScope', 'Scope'), [
-      { name: t('logAllBranches', 'All Branches'), filterVal: '__ALL__' },
-      { name: 'HEAD (' + (state.currentBranch || 'current') + ')', filterVal: '__CURRENT__' },
-    ], 'scope');
-
-    const allBranches = [...(state.refs.local || []), ...(state.refs.remote || [])];
-    const favs = allBranches.filter(b => favSet.has(b.name)).map(b => ({ ...b, filterVal: b.name }));
-    if (favs.length) addSection('Favorites ★', favs, 'local');
-
-    addSection('Local', (state.refs.local || []).map(b => ({ ...b, filterVal: b.name })), 'local');
-    addSection('Remote', (state.refs.remote || []).map(b => ({ ...b, filterVal: b.name })), 'remote');
-    addSection('Tags', (state.refs.tags || []).map(tg => ({ ...tg, filterVal: tg.name })), 'tag');
-  }
-
-  function showBranchContextMenu(b, kind, x, y) {
-    const act = (command) => vscode.postMessage({ type: 'branchAction', command, branch: b, kind });
-    openPop([
-      { label: t('ctxCheckout'), onClick: () => act('ideaGit.branchCheckout') },
-      { label: t('ctxCheckoutRebase'), onClick: () => act('ideaGit.branchCheckoutAndRebase') },
-      { label: t('ctxNewBranchFromBr') + b.name + '…', onClick: () => act('ideaGit.branchCreate') },
-      { sep: true },
-      { label: t('ctxMergeCurrent'), onClick: () => act('ideaGit.branchMerge') },
-      { label: t('ctxRebaseOnto') + b.name, onClick: () => act('ideaGit.branchRebase') },
-      { label: t('ctxUpdateFF'), onClick: () => act('ideaGit.branchUpdate') },
-      { label: t('ctxCompareCurrent'), onClick: () => act('ideaGit.branchCompare') },
-      { label: t('ctxDiffWT'), onClick: () => act('ideaGit.branchDiffWorkingTree') },
-      { sep: true },
-      { label: t('ctxToggleFav'), onClick: () => act('ideaGit.branchToggleFavorite') },
-      { label: t('ctxRename'), onClick: () => act('ideaGit.branchRename') },
-      { label: t('ctxDelete'), onClick: () => act('ideaGit.branchDelete') },
-      { label: t('ctxCopyBranchName'), onClick: () => act('ideaGit.branchCopyName') },
-    ], x, y);
-  }
-
-  function showCommitContextMenu(c, x, y) {
-    const shas = state.selectedShas.includes(c.sha) ? state.selectedShas : [c.sha];
-    const act = (command) => vscode.postMessage({ type: 'commitAction', command, sha: c.sha, shas, commit: c });
-    const isHead = c.sha === state.headOid;
-    openPop([
-      { label: t('ctxCopySha') + ' (' + c.short + ')', onClick: () => act('ideaGit.commitCopySha') },
-      { label: t('ctxCopyChangedPaths'), onClick: () => vscode.postMessage({ type: 'copyPaths', shas }) },
-      { sep: true, label: t('secApplyHistory') },
-      { label: t('ctxCherryPick') + (shas.length > 1 ? ' (' + shas.length + ')' : ''), onClick: () => act('ideaGit.commitCherryPick') },
-      { label: t('ctxCherryPickNoCommit'), onClick: () => act('ideaGit.commitCherryPickNoCommit') },
-      { label: t('ctxRevert'), onClick: () => act('ideaGit.commitRevert') },
-      ...(isHead ? [{ label: t('ctxUndoCommit'), onClick: () => act('ideaGit.commitUndo') }] : []),
-      { label: t('ctxReword'), onClick: () => act('ideaGit.commitReword') },
-      { label: t('ctxDropCommit'), onClick: () => act('ideaGit.commitDrop') },
-      ...(shas.length >= 2 ? [{ label: t('ctxSquash') + ' (' + shas.length + ')…', onClick: () => act('ideaGit.commitSquash') }] : []),
-      { label: t('ctxInteractiveRebase'), onClick: () => act('ideaGit.rebaseInteractive') },
-      { label: t('ctxPushUpTo'), onClick: () => act('ideaGit.commitPushUpTo') },
-      { sep: true, label: t('secBranchTagReset') },
-      { label: t('ctxNewBranchFrom'), onClick: () => act('ideaGit.commitCreateBranch') },
-      { label: t('ctxNewTagAt'), onClick: () => act('ideaGit.commitCreateTag') },
-      { label: t('ctxResetSoft'), onClick: () => act('ideaGit.commitResetSoft') },
-      { label: t('ctxResetMixed'), onClick: () => act('ideaGit.commitResetMixed') },
-      { label: t('ctxResetKeep'), onClick: () => act('ideaGit.commitResetKeep') },
-      { label: t('ctxResetHard'), onClick: () => act('ideaGit.commitResetHard') },
-    ], x, y);
-  }
-
-  function selectCommit(sha, ev) {
-    if (ev && (ev.ctrlKey || ev.metaKey)) {
-      if (state.selectedShas.includes(sha)) state.selectedShas = state.selectedShas.filter(s => s !== sha);
-      else state.selectedShas = [...state.selectedShas, sha];
-    } else if (ev && ev.shiftKey && state.activeSha) {
-      const i1 = state.commits.findIndex(c => c.sha === state.activeSha);
-      const i2 = state.commits.findIndex(c => c.sha === sha);
-      if (i1 >= 0 && i2 >= 0) {
-        const [lo, hi] = i1 < i2 ? [i1, i2] : [i2, i1];
-        state.selectedShas = state.commits.slice(lo, hi + 1).map(c => c.sha);
-      }
-    } else {
-      state.selectedShas = [sha];
-    }
-    state.activeSha = sha;
-    paintSelection();
-    vscode.postMessage({ type: 'selectCommit', sha, shas: state.selectedShas });
-  }
-
-  function paintSelection() {
-    if (!listEl) return;
-    const set = new Set(state.selectedShas);
-    for (const row of listEl.querySelectorAll('.crow')) {
-      row.classList.toggle('sel', set.has(row.dataset.sha));
-    }
-    if (statusEl) {
-      statusEl.textContent = state.selectedShas.length > 1
-        ? t('logSelectedCommits', '{n} selected').replace('{n}', String(state.selectedShas.length))
-        : '';
-    }
-  }
-
-  function renderCommits() {
-    if (!listEl) return;
-    listEl.innerHTML = '';
-    if (!state.commits.length) {
-      const em = doc.createElement('div');
-      em.className = 'empty';
-      em.textContent = t('logNoCommits', 'No matching commits');
-      listEl.appendChild(em);
-      return;
-    }
-
-    const selSet = new Set(state.selectedShas);
-    for (const c of state.commits) {
-      const row = doc.createElement('div');
-      row.className = 'crow' + (selSet.has(c.sha) ? ' sel' : '');
-      row.dataset.sha = c.sha;
-      row.title = c.sha + ' · ' + c.authorName + ' · ' + c.authorDateStr;
-
-      const refsHtml = (c.refs || []).map(r => '<span class="ref ref-' + r.type + '">' + r.label.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</span>').join('');
-      row.innerHTML =
-        '<span class="gcol">' + (c.svg || '') + '</span>' +
-        '<span class="csubj"></span>' +
-        '<span class="crefs">' + refsHtml + '</span>' +
-        '<span class="cdate"></span>' +
-        '<span class="cauth"></span>';
-
-      row.querySelector('.csubj').textContent = c.subject;
-      row.querySelector('.cdate').textContent = c.relDate;
-      row.querySelector('.cauth').textContent = c.authorName + (c.differentCommitter ? '*' : '');
-
-      row.addEventListener('click', (e) => selectCommit(c.sha, e));
-      row.addEventListener('contextmenu', (e) => {
-        e.preventDefault();
-        if (!state.selectedShas.includes(c.sha)) selectCommit(c.sha, null);
-        showCommitContextMenu(c, e.clientX || 120, e.clientY || 100);
-      });
-      listEl.appendChild(row);
-    }
-  }
-
-  function renderDetails(detail) {
-    state.activeDetails = detail;
-    if (filesEl) {
-      filesEl.innerHTML = '';
-      for (const f of (detail.files || [])) {
-        const row = doc.createElement('div');
-        row.className = 'frow';
-        row.innerHTML = '<span class="fst st-' + f.status + '">' + f.status + '</span><span class="fpath"></span>';
-        row.querySelector('.fpath').textContent = f.path;
-        row.addEventListener('click', () => {
-          vscode.postMessage({ type: 'diffCommitFile', sha: detail.sha, file: f });
-        });
-        row.addEventListener('contextmenu', (e) => {
-          e.preventDefault();
-          openPop([
-            { label: t('ctxShowDiff'), onClick: () => vscode.postMessage({ type: 'diffCommitFile', sha: detail.sha, file: f }) },
-            { label: t('ctxCherryPickFile'), onClick: () => vscode.postMessage({ type: 'cherryPickFile', sha: detail.sha, file: f }) },
-            { label: t('ctxGetFromRev'), onClick: () => vscode.postMessage({ type: 'getFileFromRev', sha: detail.sha, file: f }) },
-            { label: t('ctxFileHistory'), onClick: () => vscode.postMessage({ type: 'fileHistory', file: f }) },
-          ], e.clientX || 320, e.clientY || 120);
-        });
-        filesEl.appendChild(row);
-      }
-    }
-    if (detailsEl) {
-      const branches = detail.branches || [];
-      const branchSummary = branches.length
-        ? t('logInBranches', 'In {n} branches: ').replace('{n}', String(branches.length)) + branches.slice(0, 4).join(', ') + (branches.length > 4 ? ' …' : '')
-        : '';
-      const dualTime = detail.authorDateStr !== detail.commitDateStr
-        ? t('logAuthoredOn', 'Authored on ') + detail.authorDateStr + ' · ' + t('logCommittedOn', 'Committed on ') + detail.commitDateStr
-        : t('logCommittedOn', 'Committed on ') + detail.commitDateStr;
-      const committerNote = detail.differentCommitter ? ' (' + t('logCommitter', 'committer') + ': ' + detail.committerName + ')' : '';
-
-      detailsEl.innerHTML =
-        '<div class="d-msg"></div>' +
-        '<div class="d-meta"></div>' +
-        '<div class="d-time"></div>' +
-        '<div class="d-branches"></div>';
-      detailsEl.querySelector('.d-msg').textContent = detail.body || detail.subject || '';
-      detailsEl.querySelector('.d-meta').textContent = detail.short + ' · ' + detail.authorName + committerNote;
-      detailsEl.querySelector('.d-time').textContent = dualTime;
-      detailsEl.querySelector('.d-branches').textContent = branchSummary;
-    }
-  }
-
-  if (searchEl) {
-    searchEl.addEventListener('input', () => {
-      state.filter.text = searchEl.value;
-      clearTimeout(searchTimer);
-      searchTimer = setTimeout(emitFilter, 250);
-    });
-  }
-  const bSearchEl = doc.getElementById('branchSearch');
-  if (bSearchEl) {
-    bSearchEl.addEventListener('input', () => {
-      state.branchSearch = bSearchEl.value;
-      renderBranches();
-    });
-  }
-  const bind = (id, fn) => { const el = doc.getElementById(id); if (el) el.addEventListener('click', fn); };
-  bind('togRegex', () => { state.filter.regex = !state.filter.regex; emitFilter(); });
-  bind('togCase', () => { state.filter.matchCase = !state.filter.matchCase; emitFilter(); });
-  bind('togNoMerge', () => { state.filter.noMerges = !state.filter.noMerges; emitFilter(); });
-  bind('btnClear', () => {
-    state.filter = { text: '', regex: false, matchCase: false, noMerges: false, branch: '__ALL__', author: '', since: '', until: '', paths: '' };
-    if (searchEl) searchEl.value = '';
-    emitFilter();
-    renderBranches();
-  });
-  bind('pillUser', (e) => { e.stopPropagation(); vscode.postMessage({ type: 'requestAuthors' }); });
-  bind('pillDate', (e) => {
-    e.stopPropagation();
-    const today = new Date().toISOString().slice(0, 10);
-    const ago = (days) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
-    openPop([
-      { label: t('logDateToday', 'Today'), onClick: () => { state.filter.since = today; state.filter.until = today; emitFilter(); } },
-      { label: t('logDate7d', 'Last 7 Days'), onClick: () => { state.filter.since = ago(7); state.filter.until = ''; emitFilter(); } },
-      { label: t('logDate30d', 'Last 30 Days'), onClick: () => { state.filter.since = ago(30); state.filter.until = ''; emitFilter(); } },
-      { label: t('logDate1y', 'Last 1 Year'), onClick: () => { state.filter.since = ago(365); state.filter.until = ''; emitFilter(); } },
-      { label: t('logDateClear', 'Clear Date'), onClick: () => { state.filter.since = ''; state.filter.until = ''; emitFilter(); } },
-    ], e.clientX || 260, 32);
-  });
-  bind('pillPath', () => vscode.postMessage({ type: 'promptPath' }));
-  bind('copyFiles', () => {
-    const shas = state.selectedShas.length ? state.selectedShas : (state.activeSha ? [state.activeSha] : []);
-    if (shas.length) vscode.postMessage({ type: 'copyPaths', shas });
-  });
-
-  doc.addEventListener('click', closePop);
-  if (listEl) listEl.addEventListener('scroll', closePop);
-
-  function onHostMessage(msg) {
-    if (!msg) return;
-    if (msg.type === 'data') {
-      state.compact = !!msg.compact;
-      if (msg.i18n) state.i18n = msg.i18n;
-      state.commits = msg.commits || [];
-      state.refs = msg.refs || state.refs;
-      state.favorites = msg.favorites || [];
-      state.repoRoot = msg.repoRoot || '';
-      state.currentBranch = msg.currentBranch || '';
-      state.headOid = msg.headOid || '';
-      if (msg.filter) state.filter = { ...state.filter, ...msg.filter };
-      updateFilterPills();
-      renderBranches();
-      renderCommits();
-    } else if (msg.type === 'details') {
-      renderDetails(msg.detail);
-    } else if (msg.type === 'authors') {
-      const items = [
-        { label: t('logAllAuthors', 'All Authors'), onClick: () => { state.filter.author = ''; emitFilter(); } },
-        ...(msg.authors || []).slice(0, 40).map(a => ({
-          label: a.name + (a.email ? ' <' + a.email + '>' : '') + ' · ' + a.count,
-          onClick: () => { state.filter.author = a.name; emitFilter(); },
-        })),
-      ];
-      openPop(items, 200, 32);
-    } else if (msg.type === 'setPath') {
-      state.filter.paths = msg.paths || '';
-      emitFilter();
-    }
-  }
-
-  if (typeof window !== 'undefined' && window.addEventListener) {
-    window.addEventListener('message', (ev) => onHostMessage(ev.data));
-  }
-
-  return { state, onHostMessage, renderCommits, renderBranches, selectCommit };
-})
-`;
-
-function renderLogHtml(nonce, compact = false) {
-  const m = getMessages();
-  const layoutCss = compact
-    ? `.main { display: flex; flex-direction: column; flex: 1; overflow: hidden; }
-       .b-pane { display: none; }
-       .c-pane { flex: 1; overflow-y: auto; }
-       .r-pane { height: 38%; border-top: 1px solid var(--vscode-panel-border); display: flex; flex-direction: column; overflow: hidden; }`
-    : `.main { display: grid; grid-template-columns: 200px 1fr 310px; flex: 1; overflow: hidden; }
-       .b-pane { border-right: 1px solid var(--vscode-panel-border); display: flex; flex-direction: column; overflow: hidden; }
-       .c-pane { border-right: 1px solid var(--vscode-panel-border); overflow-y: auto; }
-       .r-pane { display: flex; flex-direction: column; overflow: hidden; }`;
-
-  return `<!DOCTYPE html>
-<html lang="${getLocale() === 'zh' ? 'zh-CN' : 'en'}">
-<head>
-<meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
-<style>
-  * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; height: 100%; font-family: var(--vscode-font-family); font-size: 12px; color: var(--vscode-foreground); background: var(--vscode-editor-background); overflow: hidden; }
-  .root { display: flex; flex-direction: column; height: 100%; }
-  .bar { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-bottom: 1px solid var(--vscode-panel-border); flex-wrap: nowrap; overflow-x: auto; }
-  .sbox { display: flex; align-items: center; border-bottom: 1px solid var(--vscode-input-border); padding-bottom: 1px; }
-  #searchInput { background: transparent; border: none; color: var(--vscode-foreground); outline: none; width: ${compact ? '120px' : '185px'}; font-size: 12px; }
-  .tog { background: transparent; border: none; color: var(--vscode-descriptionForeground); cursor: pointer; padding: 1px 4px; font-size: 11px; border-bottom: 2px solid transparent; }
-  .tog.on { color: var(--vscode-foreground); border-bottom-color: var(--vscode-focusBorder); font-weight: 600; }
-  .pill { background: transparent; border: none; color: var(--vscode-descriptionForeground); cursor: pointer; padding: 2px 6px; font-size: 11px; white-space: nowrap; border-radius: 4px; }
-  .pill:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-hoverBackground); }
-  .spacer { flex: 1; }
-  ${layoutCss}
-  #branchSearch { width: 100%; background: transparent; border: none; border-bottom: 1px solid var(--vscode-panel-border); color: var(--vscode-foreground); padding: 6px 8px; outline: none; font-size: 12px; }
-  #branchTree { flex: 1; overflow-y: auto; padding: 4px 0; }
-  .bsec { padding: 5px 8px 2px; font-size: 10px; text-transform: uppercase; color: var(--vscode-descriptionForeground); font-weight: 600; }
-  .brow { display: flex; align-items: center; padding: 3px 10px; margin: 0 4px; border-radius: 4px; cursor: pointer; gap: 6px; }
-  .brow:hover { background: var(--vscode-list-hoverBackground); }
-  .brow.active { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
-  .bname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-  .bsub { font-size: 10px; color: var(--vscode-charts-blue, #4ea1ff); white-space: nowrap; }
-  .crow { display: flex; align-items: center; height: 22px; padding: 0 8px; gap: 6px; cursor: pointer; white-space: nowrap; user-select: none; }
-  .crow:hover { background: var(--vscode-list-hoverBackground); }
-  .crow.sel { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
-  .gcol { flex: 0 0 auto; display: flex; align-items: center; }
-  .csubj { flex: 1; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  .crefs { display: flex; gap: 4px; flex: 0 0 auto; }
-  .ref { font-size: 10px; padding: 0 5px; border-radius: 3px; font-weight: 500; }
-  .ref-head { background: rgba(229, 192, 123, 0.22); color: #e5c07b; border: 1px solid rgba(229,192,123,0.45); }
-  .ref-local { background: rgba(98, 197, 84, 0.18); color: #62c554; border: 1px solid rgba(98,197,84,0.4); }
-  .ref-remote { background: rgba(198, 120, 221, 0.18); color: #c678dd; border: 1px solid rgba(198,120,221,0.4); }
-  .ref-tag { background: rgba(160, 160, 160, 0.15); color: var(--vscode-descriptionForeground); border: 1px dashed var(--vscode-descriptionForeground); }
-  .cdate, .cauth { color: var(--vscode-descriptionForeground); font-size: 11px; flex: 0 0 auto; }
-  .r-hdr { display: flex; align-items: center; padding: 5px 8px; font-size: 11px; font-weight: 600; border-bottom: 1px solid var(--vscode-panel-border); background: var(--vscode-sideBarSectionHeader-background); }
-  #cfiles { flex: 1; overflow-y: auto; padding: 4px 0; }
-  .frow { display: flex; align-items: center; gap: 6px; padding: 3px 8px; cursor: pointer; white-space: nowrap; }
-  .frow:hover { background: var(--vscode-list-hoverBackground); }
-  .fst { font-weight: 700; width: 14px; text-align: center; }
-  .st-M { color: #6897bb; } .st-A, .st-R { color: #629755; } .st-D { color: #999; }
-  .fpath { overflow: hidden; text-overflow: ellipsis; }
-  #cdetails { border-top: 1px solid var(--vscode-panel-border); padding: 8px; font-size: 12px; max-height: 45%; overflow-y: auto; }
-  .d-msg { white-space: pre-wrap; font-weight: 500; margin-bottom: 6px; }
-  .d-meta, .d-time, .d-branches { color: var(--vscode-descriptionForeground); font-size: 11px; margin-top: 2px; }
-  .empty { padding: 24px; text-align: center; color: var(--vscode-descriptionForeground); }
-  #logPopover { display: none; position: fixed; z-index: 99; min-width: 215px; max-height: 320px; overflow-y: auto; background: var(--vscode-menu-background); color: var(--vscode-menu-foreground); border: 1px solid var(--vscode-menu-border); border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,0.4); padding: 4px; }
-  .pop-item { padding: 5px 10px; border-radius: 4px; cursor: pointer; white-space: nowrap; }
-  .pop-item:hover { background: var(--vscode-menu-selectionBackground); color: var(--vscode-menu-selectionForeground); }
-  .pop-sep { border-top: 1px solid var(--vscode-menu-separatorBackground); margin: 4px 2px; padding: 4px 8px 1px; font-size: 10px; font-weight: 600; color: var(--vscode-descriptionForeground); text-transform: uppercase; }
-</style>
-</head>
-<body>
-<div class="root">
-  <div class="bar">
-    <div class="sbox">
-      <input id="searchInput" type="text" placeholder="${m.logSearchPlaceholder}">
-      <button class="tog" id="togRegex" title="${m.logRegex}">.*</button>
-      <button class="tog" id="togCase" title="${m.logCase}">Cc</button>
-      <button class="tog" id="togNoMerge" title="${m.logNoMerges}">⤵</button>
-    </div>
-    <button class="pill" id="pillBranch">${m.logBranchPrefix}${m.logAll}</button>
-    <button class="pill" id="pillUser">${m.logUserPrefix}${m.logAll}</button>
-    <button class="pill" id="pillDate">${m.logDatePrefix}${m.logAll}</button>
-    <button class="pill" id="pillPath">${m.logPathPrefix}${m.logAll}</button>
-    <span class="spacer"></span>
-    <span id="selStatus" style="font-size:11px;color:var(--vscode-descriptionForeground)"></span>
-    <button class="pill" id="btnClear" title="${m.logClearFilters}">✕</button>
-  </div>
-  <div class="main">
-    <div class="b-pane">
-      <input id="branchSearch" type="text" placeholder="${m.logBranchSearchPlaceholder}">
-      <div id="branchTree"></div>
-    </div>
-    <div class="c-pane" id="commitList"></div>
-    <div class="r-pane">
-      <div class="r-hdr"><span>${m.logChangedFiles}</span><span class="spacer"></span><button class="pill" id="copyFiles" title="${m.logCopyPaths}">⧉ ${m.logCopyPaths}</button></div>
-      <div id="cfiles"></div>
-      <div id="cdetails"></div>
-    </div>
-  </div>
-</div>
-<div id="logPopover"></div>
-<script nonce="${nonce}">(${LOG_CLIENT_JS})();</script>
-</body>
-</html>`;
 }
 
 class LogPanelManager {
-  constructor(ctx) {
-    this.ctx = ctx;
-    this._tabs = new Map();
-  }
-
-  async openTab(repo, initialBranch = '__ALL__', initialFilter = {}) {
-    if (!repo) return;
-    const key = `${repo.root}::${initialBranch}`;
-    const existing = this._tabs.get(key);
-    if (existing) {
-      existing.panel.reveal();
-      return existing;
-    }
-
-    const title = `Git Log — ${repo.name}${initialBranch && initialBranch !== '__ALL__' ? ` (${initialBranch})` : ''}`;
-    const panel = vscode.window.createWebviewPanel('ideaGit.logTab', title, vscode.ViewColumn.Active, {
-      enableScripts: true,
-      retainContextWhenHidden: true,
-    });
-    panel.webview.html = renderLogHtml(getNonce(), false);
-
-    const filter = {
-      text: '',
-      regex: false,
-      matchCase: false,
-      noMerges: false,
-      branch: initialBranch,
-      author: '',
-      since: '',
-      until: '',
-      paths: '',
-      ...initialFilter,
-    };
-
-    const entry = { panel, repo, filter, disposed: false, _detailReqId: 0 };
-    this._tabs.set(key, entry);
-
-    const onRepoChange = (ev) => {
-      if (!entry.disposed && ev.headChanged) this._pushData(entry);
-    };
-    repo.on('change', onRepoChange);
-
-    panel.onDidDispose(() => {
-      entry.disposed = true;
-      repo.off('change', onRepoChange);
-      this._tabs.delete(key);
-    });
-
-    panel.webview.onDidReceiveMessage((msg) => this._handleMessage(entry, msg));
-    await this._pushData(entry);
-    return entry;
-  }
-
-  async _pushData(entry) {
-    if (entry.disposed) return;
-    const commits = await entry.repo.getLog(entry.filter);
-    if (entry.disposed) return;
-    const payload = commits.map((c) => ({
-      ...c,
-      short: shortSha(c.sha),
-      relDate: relativeTime(c.authorDate),
-      authorDateStr: formatDate(c.authorDate),
-      commitDateStr: formatDate(c.commitDate),
-      svg: buildGraphSvg(c.graph, c.isMerge, 22),
-    }));
-    const favs = [...(entry.repo.state.refs.local || []), ...(entry.repo.state.refs.remote || [])]
-      .filter((b) => this.ctx.isFavoriteBranch(entry.repo.root, b.name))
-      .map((b) => b.name);
-
-    entry.panel.webview.postMessage({
-      type: 'data',
-      compact: false,
-      i18n: getMessages(),
-      commits: payload,
-      refs: entry.repo.state.refs,
-      favorites: favs,
-      repoRoot: entry.repo.root,
-      currentBranch: entry.repo.state.branch,
-      headOid: entry.repo.state.headOid,
-      filter: entry.filter,
-    });
-  }
-
-  async _handleMessage(entry, msg) {
-    if (!msg || entry.disposed) return;
-    const repo = entry.repo;
-
-    if (msg.type === 'filter') {
-      entry.filter = { ...entry.filter, ...(msg.filter || {}) };
-      await this._pushData(entry);
-      return;
-    }
-    if (msg.type === 'selectCommit' && msg.sha) {
-      const reqId = ++entry._detailReqId;
-      const [files, body, branches, rawCommits] = await Promise.all([
-        repo.getCommitFiles(msg.sha),
-        repo.getCommitBody(msg.sha),
-        repo.getBranchesContaining(msg.sha),
-        repo.getLog({ text: msg.sha, maxCount: 1, graph: false }),
-      ]);
-      if (entry.disposed || entry._detailReqId !== reqId) return;
-      const c = rawCommits[0] || {};
-      entry.panel.webview.postMessage({
-        type: 'details',
-        detail: {
-          sha: msg.sha,
-          short: shortSha(msg.sha),
-          subject: c.subject || '',
-          body,
-          authorName: c.authorName || '',
-          committerName: c.committerName || '',
-          differentCommitter: Boolean(c.differentCommitter),
-          authorDateStr: formatDate(c.authorDate),
-          commitDateStr: formatDate(c.commitDate),
-          branches,
-          files,
-        },
-      });
-      return;
-    }
-    if (msg.type === 'requestAuthors') {
-      const authors = await repo.getAuthors();
-      entry.panel.webview.postMessage({ type: 'authors', authors });
-      return;
-    }
-    if (msg.type === 'promptPath') {
-      const p = await vscode.window.showInputBox({
-        prompt: getLocale() === 'zh' ? '输入路径过滤（多个路径用空格分隔，留空清除）' : 'Filter by path(s) (space-separated, empty to clear)',
-        value: entry.filter.paths || '',
-      });
-      if (p !== undefined) entry.panel.webview.postMessage({ type: 'setPath', paths: p.trim() });
-      return;
-    }
-    if (msg.type === 'copyPaths' && msg.shas?.length) {
-      const all = new Set();
-      for (const s of msg.shas) {
-        const files = await repo.getCommitFiles(s);
-        for (const f of files) all.add(f.path);
-      }
-      await vscode.env.clipboard.writeText(Array.from(all).sort().join('\n'));
-      vscode.window.showInformationMessage(getLocale() === 'zh' ? `已复制 ${all.size} 个相对路径。` : `Copied ${all.size} relative path(s).`);
-      return;
-    }
-    if (msg.type === 'diffCommitFile' && msg.sha && msg.file) {
-      await vscode.commands.executeCommand('ideaGit.diffCommitFile', { repo, sha: msg.sha, file: msg.file });
-      return;
-    }
-    if (msg.type === 'cherryPickFile' && msg.sha && msg.file) {
-      await vscode.commands.executeCommand('ideaGit.commitCherryPickFiles', { repo, sha: msg.sha, paths: [msg.file.path] });
-      return;
-    }
-    if (msg.type === 'getFileFromRev' && msg.sha && msg.file) {
-      await vscode.commands.executeCommand('ideaGit.branchGetFile', { repo, ref: msg.sha, relPath: msg.file.path });
-      return;
-    }
-    if (msg.type === 'fileHistory' && msg.file) {
-      await vscode.commands.executeCommand('ideaGit.fileHistory', vscode.Uri.file(path.join(repo.root, msg.file.path)));
-      return;
-    }
-    if (msg.type === 'commitAction' && msg.command) {
-      await vscode.commands.executeCommand(msg.command, { repo, sha: msg.sha, shas: msg.shas, commit: msg.commit });
-      await this._pushData(entry);
-      return;
-    }
-    if (msg.type === 'branchAction' && msg.command) {
-      await vscode.commands.executeCommand(msg.command, { repo, branch: msg.branch });
-      await this._pushData(entry);
-    }
-  }
-
-  dispose() {
-    for (const e of this._tabs.values()) e.panel.dispose();
-    this._tabs.clear();
-  }
+  constructor(ctx){this.ctx=ctx;this.tabs=new Map()}
+  async openTab(repo,initialBranch='__ALL__',initialFilter={}){if(!repo)return;const key=tabKey(repo,initialBranch,initialFilter);const existing=this.tabs.get(key);if(existing){existing.panel.reveal();return existing}const panel=vscode.window.createWebviewPanel('ideaGit.logTab',`Git Log — ${repo.name}${initialFilter.paths?` (${initialFilter.paths})`:''}`,vscode.ViewColumn.Active,{enableScripts:true,retainContextWhenHidden:true});panel.webview.html=renderLogHtml(getNonce());const session=new LogSession(this.ctx,panel.webview,[repo],{branch:initialBranch,...initialFilter});const entry={panel,session};this.tabs.set(key,entry);panel.onDidDispose(()=>{session.disposed=true;this.tabs.delete(key)});panel.webview.onDidReceiveMessage(msg=>session.handle(msg));await session.push();return entry}
+  dispose(){for(const e of this.tabs.values())e.panel.dispose();this.tabs.clear()}
 }
-
-module.exports = {
-  LogPanelManager,
-  buildGraphSvg,
-  renderLogHtml,
-  LOG_CLIENT_JS,
-};
+module.exports={LogPanelManager,LogSession,buildGraphSvg,renderLogHtml,LOG_CLIENT_JS};

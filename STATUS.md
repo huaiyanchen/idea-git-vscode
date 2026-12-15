@@ -1,14 +1,14 @@
-# IDEA Git Workbench 现状梳理（2026-12-09）
+# IDEA Git Workbench 现状梳理（2026-12-15）
 
 ## 1. 工作区与仓库状态
 
 原工作目录 `D:\finedev\idea-git-workbench` 已迁移至 `F:\Mydev\idea-git-workbench`，并已完成 Git 仓库初始化（`main` 分支）与首次开源发布提交（`9abc536`）。
 
 已完成项：
-- 从 `idea-git-1.0.2.vsix` 完整还原纯 CommonJS JavaScript 源码（零运行时依赖）至 `src/`，并通过 `scripts/build.js` 同步输出至 `out/`。
-- 补齐开发与构建脚本：`scripts/build.js`、`scripts/make-sample.js`、`scripts/package-vsix.py`，并可通过 `npm run package` 正常输出 `dist/idea-git-1.0.2.vsix`（已从 `.vscodeignore` 排除 `sample/**`，避免重复构建）。
+- 从 `idea-git-1.1.0.vsix` 完整还原纯 CommonJS JavaScript 源码（零运行时依赖）至 `src/`，并通过 `scripts/build.js` 同步输出至 `out/`。
+- 补齐开发与构建脚本：`scripts/build.js`、`scripts/make-sample.js`、`scripts/package-vsix.py`，并可通过 `npm run package` 正常输出 `dist/idea-git-1.1.0.vsix`（已从 `.vscodeignore` 排除 `sample/**`，避免重复构建）。
 - 补齐基础测试套件：`test/smoke.test.js`（清单、双语 NLS 与构建产物冒烟）与 `test/parsers.test.js`（解析器与缓存单测），`npm test` 全部 11 项通过。
-- 统一 `README.md` 版本文案至 `v1.0.2`，并将 `sample/`、`__pycache__/`、`*.pyc` 加入 `.gitignore`。
+- 统一 `README.md` 版本文案至 `v1.1.0`，并将 `sample/`、`__pycache__/`、`*.pyc` 加入 `.gitignore`。
 - 完成一轮代码健壮性与安全优化：`smartCheckout` 避免干净工作区误 pop 旧 stash、`Repo.refresh` 合并并发参数与 500 条上限缓存淘汰、AI 接口 25 秒超时保护、Webview DOM 转义防 XSS、Blame/LogPanel 异步竞态防护、状态栏命令重置等。
 - 归档调研与改造记录到 `docs/idea-git-plan.md` 与本文件 `STATUS.md`。
 
@@ -18,10 +18,10 @@
 | --- | --- | --- |
 | 早期迭代（11 月） | `0.1.0` – `0.8.0` | TypeScript 架构；搭建双活动栏（Commit / Git）、四窗格 Git Log、Group By + Compact Directories、三态文件夹复选框、零 git 刷新性能模型 |
 | 肌肉记忆 + UI 重做（12-01） | `0.9.0` | 修复死快捷键与多仓库错仓、远程/标签/Smart Checkout、Branches/VCS/Push 弹窗、Amend 回填、IDEA New UI 视觉与 SVG 图标 |
-| 完整功能重构（12-02，**当前代码**） | `1.0.2` | 转为纯 JS 零依赖架构；新增多 Changelist、块级部分提交（Hunk Dialog）、独立 Push/Rebase 对话框、Before-Commit 检查、AI 生成提交信息、双语 i18n、Worktrees、补丁导入导出 |
-| 仓库整理与健壮性加固（12-09） | `1.0.2` | 初始化 Git 仓库、补齐构建/打包/单测脚本、修复竞态/XSS/缓存/超时/Smart Checkout 等 10 处问题 |
+| 完整功能重构（12-02，**当前代码**） | `1.1.0` | 转为纯 JS 零依赖架构；新增多 Changelist、块级部分提交（Hunk Dialog）、独立 Push/Rebase 对话框、Before-Commit 检查、AI 生成提交信息、双语 i18n、Worktrees、补丁导入导出 |
+| 仓库整理与健壮性加固（12-09） | `1.1.0` | 初始化 Git 仓库、补齐构建/打包/单测脚本、修复竞态/XSS/缓存/超时/Smart Checkout 等 10 处问题 |
 
-## 3. 当前 `v1.0.2` 代码结构与规模
+## 3. 当前 `v1.1.0` 代码结构与规模
 
 - **命令数**：116 个 `ideaGit.*` 命令
 - **快捷键**：13 组 IDEA 快捷键（受 `ideaGit.useIdeaKeybindings` 控制）
@@ -39,7 +39,14 @@
 | AI 能力 | `src/ai/commitMessage.js` | 根据改动 diff 调用 OpenAI 兼容接口（带超时保护）/ IDE LM / 本地启发式生成提交信息 |
 | 构建与测试 | `scripts/build.js`, `make-sample.js`, `package-vsix.py`, `test/smoke.test.js`, `test/parsers.test.js` | `src/` → `out/` 构建、样例仓生成、VSIX 打包与自动化测试 |
 
-## 4. 后续可选增强清单
+## 4. v1.1.0 IDEA Parity 改造
+
+- P0 完成：原生 Git 子菜单与七组命令、底部多仓聚合 Log、路径安全 Log Tab、分支筛选器、结构化选区历史、parents 泳道计算。
+- P1 完成：Commit/Shelf 双 Tab、`.git/idea-shelf/` 补丁存储、节点上下文菜单、键盘与预览 Diff、Popover 防溢出、原生诊断检查。
+- P2 保留：专用 Compare with Current 视图、Compare Versions、Revert Selected Changes、Blame Age Heatmap 和增强冲突面板尚未实施。
+- `test/workbench.test.js` 新增清单/菜单/NLS、多仓模型、目录树、提交图与 Commit 模型测试；当前共 17 项。
+
+## 5. 后续可选增强清单
 
 1. **扩展自动化测试覆盖**：目前已有清单冒烟与解析器/缓存单元测试（11 项），后续可补充真实临时仓库的 `git` 写操作测试（`actions.js`）以及 Commit / Log 面板假 DOM 交互测试。
 2. **历史归档资料**：早期未随 VSIX 打包的参考截图与过程笔记（`docs/idea-vcs-features.md`、`docs/reference/`、`research/screenshots/`、`SESSION.md`）按需补录即可，不影响开发与发布。

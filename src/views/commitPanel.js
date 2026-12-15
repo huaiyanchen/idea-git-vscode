@@ -9,6 +9,7 @@ const { generateCommitMessage } = require('../ai/commitMessage');
 const { getMessages, getLocale } = require('../i18n');
 const { getConfig, getNonce, normalizeRel, shortSha } = require('../util');
 const { DEFAULT_CL_ID } = require('../context');
+const shelf = require('../git/shelf');
 
 const DEFAULT_OPTS = {
   groupBy: {
@@ -25,6 +26,8 @@ const DEFAULT_OPTS = {
   stagingArea: false,
   doubleClickDiff: true,
   beforeCommitChecks: true,
+  reformatCode: false,
+  organizeImports: false,
 };
 
 function mergeOpts(saved = {}) {
@@ -265,6 +268,10 @@ const COMMIT_CLIENT_JS = `
     amendTargetLabel: '',
     draft: '',
     aiBusy: false,
+    activeTab: 'commit',
+    previewDiff: false,
+    focusedIndex: 0,
+    flatRows: [],
   };
 
   const VIEW = {
@@ -498,7 +505,7 @@ const COMMIT_CLIENT_JS = `
 
     const cnt = doc.createElement('span');
     cnt.className = 'cnt';
-    cnt.textContent = String(fileIds.length);
+    cnt.textContent = fileIds.length + ' files';
     row.appendChild(cnt);
 
     row.addEventListener('click', () => {
@@ -507,6 +514,7 @@ const COMMIT_CLIENT_JS = `
     });
 
     VIEW.nodes.set(node.key, { cb, fileIds });
+    row.addEventListener('contextmenu', (e) => { e.preventDefault(); showGroupContextMenu(fileIds.map(id => findModelFile(id)).filter(Boolean), e.clientX, e.clientY); });
     frag.appendChild(row);
 
     if (expanded) {
@@ -517,7 +525,7 @@ const COMMIT_CLIENT_JS = `
   }
 
   function render() {
-    if (!treeEl || !state.model) return;
+    if (!treeEl || !state.model || state.activeTab !== 'commit') return;
     const savedScroll = treeEl.scrollTop || 0;
     treeEl.innerHTML = '';
     VIEW.groups.clear();
@@ -554,7 +562,7 @@ const COMMIT_CLIENT_JS = `
 
       const cnt = doc.createElement('span');
       cnt.className = 'cnt grp-cnt';
-      cnt.textContent = String(g.count);
+      cnt.textContent = g.count + ' files';
       hdr.appendChild(cnt);
 
       hdr.addEventListener('click', () => {
@@ -563,6 +571,7 @@ const COMMIT_CLIENT_JS = `
       });
 
       VIEW.groups.set(g.id, { cb, fileIds: g.fileIds });
+      hdr.addEventListener('contextmenu', (e) => { e.preventDefault(); showGroupContextMenu(g.fileIds.map(id => findModelFile(id)).filter(Boolean), e.clientX, e.clientY); });
       treeEl.appendChild(hdr);
 
       if (expanded) {
@@ -582,6 +591,8 @@ const COMMIT_CLIENT_JS = `
     treeEl.scrollTop = savedScroll;
   }
 
+  function findModelFile(id) { for (const rec of VIEW.files.values()) if (rec.file.id === id) return rec.file; for (const g of state.model.groups) { const scan = nodes => { for (const n of nodes || []) { for (const f of n.files || []) if (f.id === id) return f; const hit = scan(n.children); if (hit) return hit; } }; const hit = scan(g.nodes); if (hit) return hit; for (const f of g.flatFiles || []) if (f.id === id) return f; } return null; }
+  function showGroupContextMenu(files, x, y) { showPopover([{label:'Commit Selected',onClick:()=>{state.checked=new Set(files.map(f=>f.id));paintChecks();if(msgEl)msgEl.focus()}},{label:t('ctxRollback'),onClick:()=>vscode.postMessage({type:'rollback',files})},{label:t('ctxShelve'),onClick:()=>vscode.postMessage({type:'shelve',files})},{label:t('ctxMoveChangelist'),onClick:()=>vscode.postMessage({type:'moveManyChangelist',files})},{label:t('newChangelist'),onClick:()=>vscode.postMessage({type:'newChangelist'})},{sep:true},{label:t('expandAll'),onClick:()=>{state.open.clear();render()}},{label:t('collapseAll'),onClick:()=>{for(const k of VIEW.nodes.keys())state.open.set(k,false);render()}}],x,y); }
   function closePopover() {
     if (popoverEl) { popoverEl.style.display = 'none'; popoverEl.innerHTML = ''; }
   }
@@ -608,8 +619,9 @@ const COMMIT_CLIENT_JS = `
       popoverEl.appendChild(el);
     }
     popoverEl.style.display = 'block';
-    popoverEl.style.left = Math.max(6, Math.min(x, 120)) + 'px';
-    popoverEl.style.top = Math.max(28, y) + 'px';
+    const rect = popoverEl.getBoundingClientRect();
+    popoverEl.style.left = Math.max(4, Math.min(x, window.innerWidth - rect.width - 4)) + 'px';
+    popoverEl.style.top = Math.max(4, Math.min(y, window.innerHeight - rect.height - 4)) + 'px';
   }
 
   function showFileContextMenu(f, x, y) {
@@ -646,6 +658,8 @@ const COMMIT_CLIENT_JS = `
       { label: t('optUnversioned'), checked: !!o.includeUntracked, onClick: () => toggle('includeUntracked') },
       { sep: true, label: t('secCommitOpts') },
       { label: t('optBeforeChecks'), checked: !!o.beforeCommitChecks, onClick: () => toggle('beforeCommitChecks') },
+      { label:'Reformat Code',checked:!!o.reformatCode,onClick:()=>toggle('reformatCode') },
+      { label:'Organize Imports',checked:!!o.organizeImports,onClick:()=>toggle('organizeImports') },
       { label: t('optRunHooks'), checked: !!o.runHooks, onClick: () => toggle('runHooks') },
       { label: t('optSignoff'), checked: !!o.signoff, onClick: () => toggle('signoff') },
       { label: t('optSetAuthor') + (o.author ? ' (' + o.author + ')' : ''), onClick: () => vscode.postMessage({ type: 'promptAuthor' }) },
@@ -683,6 +697,7 @@ const COMMIT_CLIENT_JS = `
   });
   bindClick('btnExpand', () => { state.open.clear(); render(); });
   bindClick('btnCollapse', () => { for (const k of VIEW.nodes.keys()) state.open.set(k, false); render(); });
+  bindClick('btnPreview',()=>{state.previewDiff=!state.previewDiff;doc.getElementById('btnPreview').classList.toggle('on',state.previewDiff)});
   bindClick('btnOpts', (e) => { e.stopPropagation(); showOptionsMenu(); });
   bindClick('historyBtn', (e) => { e.stopPropagation(); vscode.postMessage({ type: 'requestHistory' }); });
   bindClick('aiBtn', (e) => {
@@ -721,9 +736,14 @@ const COMMIT_CLIENT_JS = `
   bindClick('commitBtn', () => triggerCommit(false));
   bindClick('commitPushBtn', () => triggerCommit(true));
   doc.addEventListener('click', () => closePopover());
+  bindClick('tabCommit',()=>setTab('commit'));bindClick('tabShelf',()=>setTab('shelf'));
+  function setTab(tab){state.activeTab=tab;doc.getElementById('commitContent').style.display=tab==='commit'?'flex':'none';doc.getElementById('shelfContent').style.display=tab==='shelf'?'flex':'none';doc.getElementById('tabCommit').classList.toggle('active',tab==='commit');doc.getElementById('tabShelf').classList.toggle('active',tab==='shelf');if(tab==='shelf')vscode.postMessage({type:'shelfList'})}
+  function renderShelf(entries){const el=doc.getElementById('shelfContent');el.innerHTML='';for(const entry of entries||[]){const row=doc.createElement('div');row.className='shelf-entry';const title=doc.createElement('div');title.textContent=entry.name+' · '+(entry.files||[]).length+' files';row.appendChild(title);for(const f of entry.files||[]){const file=doc.createElement('div');file.className='meta';file.textContent=f.status+' '+f.path;row.appendChild(file)}for(const action of ['Diff','Unshelve','Unshelve & Remove','Create Patch','Drop']){const b=doc.createElement('button');b.className='link-btn';b.textContent=action;b.onclick=()=>vscode.postMessage({type:'shelfAction',action,id:entry.id,repoRoot:entry.repoRoot});row.appendChild(b)}el.appendChild(row)}}
+  if(treeEl)treeEl.tabIndex=0;treeEl&&treeEl.addEventListener('keydown',e=>{const ids=[...VIEW.files.keys()];if(!ids.length)return;if(['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();state.focusedIndex=Math.max(0,Math.min(ids.length-1,state.focusedIndex+(e.key==='ArrowDown'?1:-1)));selectRow(ids[state.focusedIndex]);if(state.previewDiff)vscode.postMessage({type:'diff',file:VIEW.files.get(ids[state.focusedIndex]).file})}else if(e.key===' '){e.preventDefault();const id=state.selectedId||ids[0];state.checked.has(id)?state.checked.delete(id):state.checked.add(id);paintChecks()}else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='d'){e.preventDefault();const rec=VIEW.files.get(state.selectedId);if(rec)vscode.postMessage({type:'diff',file:rec.file})}else if(e.key==='F4'){const rec=VIEW.files.get(state.selectedId);if(rec)vscode.postMessage({type:'open',file:rec.file})}else if((e.ctrlKey||e.metaKey)&&e.altKey&&e.key.toLowerCase()==='z'){e.preventDefault();const rec=VIEW.files.get(state.selectedId);if(rec)vscode.postMessage({type:'rollback',files:[rec.file]})}else if(e.key==='ArrowRight'||e.key==='ArrowLeft'){const wraps=treeEl.querySelectorAll('.node-wrap');for(const w of wraps){if(w.contains(VIEW.files.get(state.selectedId)?.row)){const key=w.querySelector('.nd')?.dataset.key;if(key){state.open.set(key,e.key==='ArrowRight');render()}break}}}});
 
   function onHostMessage(msg) {
     if (!msg) return;
+    if (msg.type === 'shelfEntries') { renderShelf(msg.entries); return; }
     if (msg.type === 'model') {
       state.model = msg.model;
       if (msg.model && msg.model.i18n) state.i18n = msg.model.i18n;
@@ -744,6 +764,14 @@ const COMMIT_CLIENT_JS = `
       }
     } else if (msg.type === 'focusMessage') {
       if (msgEl) msgEl.focus();
+    } else if (msg.type === 'focusFiles') {
+      const wanted = new Set(msg.ids || []);
+      state.checked = wanted;
+      state.known = new Set([...state.known, ...wanted]);
+      state.selectedId = wanted.values().next().value || null;
+      render();
+      const rec = state.selectedId ? VIEW.files.get(state.selectedId) : null;
+      if (rec) rec.row.scrollIntoView({ block: 'nearest' });
     } else if (msg.type === 'history') {
       const items = (msg.messages || []).map(m => ({
         label: m,
@@ -786,6 +814,7 @@ class CommitPanelProvider {
     this._view = null;
     this._lastSig = '';
     this._draft = '';
+    this._pendingFocusFiles = null;
     this._opts = mergeOpts({
       stagingArea: getConfig('stagingArea', false),
       showIgnored: getConfig('showIgnored', false),
@@ -800,6 +829,7 @@ class CommitPanelProvider {
     webviewView.webview.html = this._renderHtml(getNonce());
     webviewView.webview.onDidReceiveMessage((msg) => this._handleMessage(msg));
     this.refresh(true);
+    if (this._pendingFocusFiles) { const files=this._pendingFocusFiles;this._pendingFocusFiles=null;this.focusFilesForCommit(files); }
   }
 
   focusCommitBox(prefillMessage) {
@@ -809,6 +839,25 @@ class CommitPanelProvider {
       this._draft = prefillMessage;
       this._view.webview.postMessage({ type: 'setMessage', text: prefillMessage });
     }
+    this._view.webview.postMessage({ type: 'focusMessage' });
+  }
+
+  async focusFilesForCommit(files) {
+    if (!this._view) { this._pendingFocusFiles = files; return; }
+    const ids = [];
+    const model = buildCommitModel(this.ctx.repos, this.ctx.getChangelists(), this._opts);
+    for (const file of files) {
+      const target = normalizeRel(file.relPath).replace(/\/$/, '');
+      for (const group of model.groups) {
+        ids.push(...group.fileIds.filter((id) => {
+          const rel = id.slice(id.indexOf('::') + 2);
+          return id.startsWith(`${file.repoRoot}::`) && (rel === target || rel.startsWith(`${target}/`));
+        }));
+      }
+    }
+    this._view.show(true);
+    this.refresh(true);
+    this._view.webview.postMessage({ type: 'focusFiles', ids });
     this._view.webview.postMessage({ type: 'focusMessage' });
   }
 
@@ -997,9 +1046,12 @@ class CommitPanelProvider {
     if (msg.type === 'shelve' && msg.files?.length) {
       const name = await vscode.window.showInputBox({ prompt: 'Shelf 名称（可选）', value: `Shelved ${msg.files.length} files` });
       if (name === undefined) return;
-      for (const [r, paths] of groupByRepo(this.ctx, msg.files)) await actions.stashPush(r, name, paths);
+      for (const [r, paths] of groupByRepo(this.ctx, msg.files)) await shelf.shelve(r, name, paths, true);
       return;
     }
+    if (msg.type === 'shelfList') { const entries=[]; for(const r of this.ctx.repos){for(const e of shelf.readEntries(r))entries.push({...e,repoRoot:r.root,files:await shelf.files(r,e.id)})}this._view.webview.postMessage({type:'shelfEntries',entries});return; }
+    if (msg.type === 'shelfAction') { const r=this.ctx.repos.find(x=>x.root===msg.repoRoot);if(!r)return;if(msg.action==='Diff'){const entry=shelf.readEntries(r).find(e=>e.id===msg.id);if(entry){const text=fs.readFileSync(path.join(shelf.shelfDir(r),entry.patchName),'utf8');const doc=await vscode.workspace.openTextDocument({content:text,language:'diff'});await vscode.window.showTextDocument(doc,{preview:true})}}else if(msg.action==='Drop')shelf.drop(r,msg.id);else if(msg.action==='Unshelve')await shelf.unshelve(r,msg.id,false);else if(msg.action==='Unshelve & Remove')await shelf.unshelve(r,msg.id,true);else {const entry=shelf.readEntries(r).find(e=>e.id===msg.id);const uri=await vscode.window.showSaveDialog({defaultUri:vscode.Uri.file(path.join(r.root,(entry?.name||'shelf')+'.patch'))});if(uri&&entry)fs.copyFileSync(path.join(shelf.shelfDir(r),entry.patchName),uri.fsPath)}this._handleMessage({type:'shelfList'});return; }
+    if (msg.type === 'moveManyChangelist' && msg.files?.length) {const lists=this.ctx.getChangelists().lists;const pick=await vscode.window.showQuickPick(lists.map(l=>({label:l.name,id:l.id})));if(pick){for(const [r,paths]of groupByRepo(this.ctx,msg.files))this.ctx.moveFilesToChangelist(r.root,paths,pick.id);this.refresh(true)}return; }
     if (msg.type === 'createPatch' && msg.files?.length) {
       await vscode.commands.executeCommand('ideaGit.patchCreate', { files: msg.files });
       return;
@@ -1027,13 +1079,24 @@ class CommitPanelProvider {
         const diff = await r.getWorkingDiff(paths);
         issues.push(...scanBeforeCommitIssues(diff));
       }
+      const diagnosticIssues = [];
+      for (const file of files) {
+        const uri = vscode.Uri.file(path.join(file.repoRoot, file.relPath));
+        for (const diagnostic of vscode.languages.getDiagnostics(uri)) {
+          if (diagnostic.severity <= vscode.DiagnosticSeverity.Warning) diagnosticIssues.push({ file: file.relPath, diagnostic, uri });
+        }
+      }
+      issues.push(...diagnosticIssues.map((i) => ({ kind: vscode.DiagnosticSeverity[i.diagnostic.severity], file: i.file, text: i.diagnostic.message })));
       if (issues.length) {
         const preview = issues.slice(0, 3).map((i) => `[${i.kind.toUpperCase()}] ${i.file}: ${i.text}`).join('\n');
-        const ans = await vscode.window.showWarningMessage(
-          `Before-Commit (${issues.length}):\n${preview}`,
-          { modal: true },
-          'Commit Anyway'
-        );
+        const ans = await vscode.window.showWarningMessage(`Before-Commit (${issues.length}):\n${preview}`, { modal: true }, 'Commit Anyway', 'Go to First Issue');
+        if (ans === 'Go to First Issue' && diagnosticIssues.length) {
+          const first = diagnosticIssues[0];
+          const editor = await vscode.window.showTextDocument(first.uri);
+          editor.selection = new vscode.Selection(first.diagnostic.range.start, first.diagnostic.range.start);
+          editor.revealRange(first.diagnostic.range);
+          return;
+        }
         if (ans !== 'Commit Anyway') return;
       }
     }
@@ -1048,6 +1111,12 @@ class CommitPanelProvider {
     }
 
     try {
+      for (const file of files) {
+        const uri = vscode.Uri.file(path.join(file.repoRoot, file.relPath));
+        if (this._opts.reformatCode) { const edits=await vscode.commands.executeCommand('vscode.executeFormatDocumentProvider',uri,{insertSpaces:true,tabSize:2});if(edits?.length){const edit=new vscode.WorkspaceEdit();edit.set(uri,edits);await vscode.workspace.applyEdit(edit)} }
+        if (this._opts.organizeImports) { await vscode.window.showTextDocument(uri,{preview:false});await vscode.commands.executeCommand('editor.action.organizeImports'); }
+        const doc=await vscode.workspace.openTextDocument(uri);if(doc.isDirty)await doc.save();
+      }
       if (this._opts.stagingArea) {
         const r = this.ctx.activeRepo || this.ctx.repos[0];
         await actions.commitStaged(r, {
@@ -1115,7 +1184,7 @@ class CommitPanelProvider {
     overflow: hidden;
     -webkit-font-smoothing: antialiased;
   }
-  .wrap { display: flex; flex-direction: column; height: 100%; }
+  .wrap { display: flex; flex-direction: column; height: 100%; }.tabs{display:flex;border-bottom:1px solid var(--vscode-panel-border)}.tabs button{padding:8px 16px;background:none;border:0;border-bottom:2px solid transparent;color:var(--vscode-foreground);cursor:pointer}.tabs button.active{border-bottom-color:#3574f0;color:#3574f0}.commit-content{display:flex;flex-direction:column;flex:1;min-height:0}#shelfContent{display:none;flex-direction:column;overflow:auto;padding:8px}.shelf-entry{padding:8px;border-bottom:1px solid var(--vscode-panel-border)}.preview-toggle.on{color:#3574f0}.nico-repo,.nico-module{color:#3574f0}
   .toolbar {
     display: flex; align-items: center; gap: 2px;
     padding: 5px 8px;
@@ -1291,6 +1360,8 @@ class CommitPanelProvider {
 </head>
 <body>
 <div class="wrap">
+  <div class="tabs"><button id="tabCommit" class="active">${m.commitTab}</button><button id="tabShelf">${m.shelfTab}</button></div>
+  <div id="commitContent" class="commit-content">
   <div class="toolbar">
     <button class="tb-btn" id="btnRefresh" title="${m.refresh}">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M13 8a5 5 0 1 1-1.4-3.5M13 2.5v2.8h-2.8"/></svg>
@@ -1320,6 +1391,7 @@ class CommitPanelProvider {
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"><circle cx="8" cy="8" r="2.2"/><path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1"/></svg>
     </button>
   </div>
+  <button class="preview-toggle" id="btnPreview">${m.previewDiff}</button>
   <div id="tree"></div>
   <div class="commit-area">
     <div class="amend-bar">
@@ -1340,6 +1412,8 @@ class CommitPanelProvider {
       <button class="btn-sec" id="commitPushBtn">${m.commitAndPush}</button>
     </div>
   </div>
+  </div>
+  <div id="shelfContent"></div>
 </div>
 <div id="popover"></div>
 <script nonce="${nonce}">(${COMMIT_CLIENT_JS})();</script>

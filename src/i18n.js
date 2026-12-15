@@ -13,6 +13,7 @@ function getLocale() {
 const DICT = {
   en: {
     // Commit panel toolbar & buttons
+    commitTab: 'Commit', shelfTab: 'Shelf', previewDiff: 'Preview Diff',
     refresh: 'Refresh',
     newChangelist: 'New Changelist',
     rollbackChecked: 'Rollback Checked (Ctrl+Alt+Z)',
@@ -135,6 +136,7 @@ const DICT = {
   },
   zh: {
     // Commit panel toolbar & buttons
+    commitTab: 'Commit', shelfTab: 'Shelf', previewDiff: '预览差异',
     refresh: '刷新',
     newChangelist: '新建更改列表',
     rollbackChecked: '回滚勾选文件 (Ctrl+Alt+Z)',

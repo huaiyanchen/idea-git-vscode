@@ -144,5 +144,12 @@
   "cfg.ideaGit.ai.endpoint": "Optional OpenAI-compatible API Base URL for AI Commit Message generation (e.g. https://api.openai.com/v1 or DeepSeek/Ollama endpoint). Leave empty to use VS Code built-in Language Model API or local diff analyzer.",
   "cfg.ideaGit.ai.apiKey": "Optional API Key for the custom OpenAI-compatible endpoint.",
   "cfg.ideaGit.ai.model": "Model name used when calling the custom AI endpoint (e.g. gpt-4o-mini, deepseek-chat, qwen-plus).",
-  "cfg.ideaGit.ai.language": "Language for AI-generated commit messages: auto (follow VS Code language), zh, or en."
+  "cfg.ideaGit.ai.language": "Language for AI-generated commit messages: auto (follow VS Code language), zh, or en.",
+  "cmd.ideaGit.commitFile": "Commit File…",
+  "viewContainer.panel.title": "Git",
+  "view.panelLog.name": "Git Log",
+  "cmd.ideaGit.compareWithBranchOrTag": "Compare with Branch or Tag…",
+  "cmd.ideaGit.showCurrentRevision": "Show Current Revision",
+  "cmd.ideaGit.resetHeadDialog": "Reset HEAD…",
+  "cmd.ideaGit.cloneRepo": "Clone…"
 }

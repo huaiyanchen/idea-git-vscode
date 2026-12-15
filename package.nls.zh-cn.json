@@ -144,5 +144,12 @@
   "cfg.ideaGit.ai.endpoint": "可选：用于 AI 生成提交信息的 OpenAI 兼容 API Base URL（支持 OpenAI / DeepSeek / 通义千问 / Ollama 等）；留空时优先调用 VS Code 内置大模型 API，不可用则自动降级为本地语义分析。",
   "cfg.ideaGit.ai.apiKey": "可选：自定义 OpenAI 兼容接口的 API Key。",
   "cfg.ideaGit.ai.model": "调用自定义 AI 接口时使用的模型名（如 gpt-4o-mini、deepseek-chat、qwen-plus）。",
-  "cfg.ideaGit.ai.language": "AI 生成提交信息的语言：auto（自动跟随 VS Code 语言）/ zh / en。"
+  "cfg.ideaGit.ai.language": "AI 生成提交信息的语言：auto（自动跟随 VS Code 语言）/ zh / en。",
+  "cmd.ideaGit.commitFile": "提交文件…",
+  "viewContainer.panel.title": "Git",
+  "view.panelLog.name": "Git 日志",
+  "cmd.ideaGit.compareWithBranchOrTag": "与分支或标签比较…",
+  "cmd.ideaGit.showCurrentRevision": "显示当前版本",
+  "cmd.ideaGit.resetHeadDialog": "重置 HEAD…",
+  "cmd.ideaGit.cloneRepo": "克隆…"
 }
