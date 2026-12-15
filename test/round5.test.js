@@ -86,7 +86,7 @@ test('shelve and unshelve round trip restores renames and modified files (S2)', 
     assert.equal(fs.existsSync(path.join(root, 'old.txt')), false, 'the rename is restored');
     assert.equal(fs.existsSync(path.join(root, 'new.txt')), true, 'the renamed file is back');
     assert.equal(fs.readFileSync(path.join(root, 'new.txt'), 'utf8').replace(/\r\n/g, '\n'), 'one\ntwo\nthree\n');
-    assert.equal(fs.readFileSync(path.join(root, 'keep.txt'), 'utf8'), 'keep2\n');
+    assert.equal(fs.readFileSync(path.join(root, 'keep.txt'), 'utf8').replace(/\r\n/g, '\n'), 'keep2\n');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
