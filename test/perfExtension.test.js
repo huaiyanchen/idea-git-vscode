@@ -224,7 +224,6 @@ test('the inline blame is skipped for very large files', async () => {
   const repo = {
     root: '/repo-a',
     state: { operation: 'none', conflictedCount: 0 },
-    getFileLineCount: () => 9000,
   };
   const originalBlamePath = require.resolve('../src/ui/blame');
   const originalBlame = require.cache[originalBlamePath];
@@ -243,7 +242,7 @@ test('the inline blame is skipped for very large files', async () => {
     repoForFile: () => repo,
   });
   try {
-    await editorHandler({ document: { uri: { fsPath: '/repo-a/huge.ts', scheme: 'file' } } });
+    await editorHandler({ document: { uri: { fsPath: '/repo-a/huge.ts', scheme: 'file' }, lineCount: 9000 } });
     assert.equal(blameCalls.length, 0, 'the inline blame is skipped for huge files');
   } finally {
     if (originalBlame) require.cache[originalBlamePath] = originalBlame;

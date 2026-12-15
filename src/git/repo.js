@@ -226,21 +226,58 @@ class Repo extends EventEmitter {
    * Used to decide whether a poll has to re-read refs and stashes at all.
    */
   refsStamp() {
-    const files = [
-      path.join(this.gitDir || path.join(this.root, '.git'), 'HEAD'),
-      path.join(this.gitDir || path.join(this.root, '.git'), 'packed-refs'),
-      path.join(this.gitDir || path.join(this.root, '.git'), 'refs', 'stash'),
+    const gitDir = this.gitDir || path.join(this.root, '.git');
+    const commonDir = this.commonDir();
+    const parts = [
+      this._statStamp(path.join(gitDir, 'HEAD')),
+      this._statStamp(path.join(commonDir, 'packed-refs')),
+      this._statStamp(path.join(commonDir, 'refs', 'stash')),
+      // Loose references live below refs/ and are not part of packed-refs, so a
+      // new or moved branch has to be detected as well.
+      this._refsTreeStamp(path.join(commonDir, 'refs')),
     ];
-    const parts = [];
-    for (const file of files) {
-      try {
-        const stat = fs.statSync(file);
-        parts.push(`${file}:${stat.mtimeMs}:${stat.size}`);
-      } catch {
-        parts.push(`${file}:-`);
-      }
-    }
     return parts.join('|');
+  }
+
+  /** The directory that holds the shared refs (the common dir of a worktree). */
+  commonDir() {
+    const gitDir = this.gitDir || path.join(this.root, '.git');
+    try {
+      const pointer = fs.readFileSync(path.join(gitDir, 'commondir'), 'utf8').trim();
+      if (pointer) return path.resolve(gitDir, pointer);
+    } catch {
+      // A normal repository has no commondir file.
+    }
+    return gitDir;
+  }
+
+  _statStamp(file) {
+    try {
+      const stat = fs.statSync(file);
+      return `${file}:${stat.mtimeMs}:${stat.size}`;
+    } catch {
+      return `${file}:-`;
+    }
+  }
+
+  /** Fingerprint of the loose references, bounded so a huge repo stays cheap. */
+  _refsTreeStamp(dir, depth = 0) {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return `${dir}:-`;
+    }
+    const parts = [];
+    for (const entry of entries.slice(0, 500)) {
+      const target = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (depth < 3) parts.push(this._refsTreeStamp(target, depth + 1));
+        continue;
+      }
+      parts.push(this._statStamp(target));
+    }
+    return parts.sort().join(',');
   }
 
   async getStashes() {
@@ -452,18 +489,6 @@ class Repo extends EventEmitter {
    * Used to skip the automatic inline blame on very large files, where the
    * per caret blame query is too expensive.
    */
-  getFileLineCount(relPath) {
-    try {
-      const content = fs.readFileSync(path.join(this.root, normalizeRel(relPath)), 'utf8');
-      if (!content) return 0;
-      let lines = 1;
-      for (let i = 0; i < content.length; i += 1) if (content.charCodeAt(i) === 10) lines += 1;
-      return lines;
-    } catch {
-      return 0;
-    }
-  }
-
   async getBlob(ref, relPath) {
     const spec = ref === ':0' || ref === '' ? `:${normalizeRel(relPath)}` : `${ref}:${normalizeRel(relPath)}`;
     const res = await runGit(this.root, ['show', spec], { allowNonZero: true });

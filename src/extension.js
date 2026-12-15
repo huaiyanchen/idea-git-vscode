@@ -1,7 +1,6 @@
 'use strict';
 
 const vscode = require('vscode');
-const path = require('path');
 const { GitContext } = require('./context');
 const { setOutputChannel } = require('./git/cli');
 const { BlobDocumentProvider, SCHEME } = require('./ui/blobProvider');
@@ -22,11 +21,10 @@ const UI_FRAME_DEBOUNCE_MS = 180;
 const MAX_INLINE_BLAME_LINES = 5000;
 
 /** Inline blame on very large files is too expensive to run per caret. */
-function isFileTooLargeForInlineBlame(repo, fsPath) {
-  if (!repo || typeof repo.getFileLineCount !== 'function') return false;
-  const relative = path.relative(repo.root, fsPath);
-  if (relative.startsWith('..')) return false;
-  return repo.getFileLineCount(relative) > MAX_INLINE_BLAME_LINES;
+function isFileTooLargeForInlineBlame(editor) {
+  const lineCount = editor?.document?.lineCount;
+  if (!Number.isFinite(lineCount)) return false;
+  return lineCount > MAX_INLINE_BLAME_LINES;
 }
 
 async function activate(extCtx) {
@@ -171,7 +169,7 @@ async function activate(extCtx) {
       if (ed && ed.document.uri.scheme === 'file') {
         const repo = await ctx.ensureRepoForFile(ed.document.uri.fsPath);
         if (repo) ctx.setActiveRepo(repo);
-        if (!isFileTooLargeForInlineBlame(repo, ed.document.uri.fsPath)) blame.updateCaretBlame(ed);
+        if (!isFileTooLargeForInlineBlame(ed)) blame.updateCaretBlame(ed);
       }
     }),
     vscode.window.onDidChangeTextEditorSelection(
@@ -179,7 +177,7 @@ async function activate(extCtx) {
         const editor = ev.textEditor;
         if (!editor) return;
         const repo = ctx.activeRepo;
-        if (isFileTooLargeForInlineBlame(repo, editor.document.uri.fsPath)) return;
+        if (isFileTooLargeForInlineBlame(editor)) return;
         blame.updateCaretBlame(editor);
       }, 180)
     ),

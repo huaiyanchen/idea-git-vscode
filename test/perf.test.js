@@ -315,3 +315,26 @@ test('an invisible log view does not pull git data', async () => {
   assert.equal(pushes, 1, 'the visible view pulls the data');
   assert.equal(provider._dirty, false);
 });
+
+test('the reference fingerprint notices a new loose branch and a moved tag', async () => {
+  const { Repo } = require('../src/git/repo');
+  const root = setupRepo();
+  try {
+    const repo = new Repo(root);
+    await repo.refresh();
+    const before = repo.refsStamp();
+    git(root, 'branch', 'feature-fingerprint');
+    const afterBranch = repo.refsStamp();
+    assert.notEqual(afterBranch, before, 'a new loose branch changes the fingerprint');
+    git(root, 'tag', 'v0-fingerprint');
+    const afterTag = repo.refsStamp();
+    assert.notEqual(afterTag, afterBranch, 'a new tag changes the fingerprint');
+    fs.writeFileSync(path.join(root, 'a.txt'), 'two\n');
+    git(root, 'add', '.');
+    git(root, 'commit', '-m', 'second');
+    git(root, 'update-ref', 'refs/heads/feature-fingerprint', 'HEAD');
+    assert.notEqual(repo.refsStamp(), afterTag, 'moving a branch to another commit changes the fingerprint');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
