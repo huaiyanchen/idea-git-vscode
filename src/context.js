@@ -13,7 +13,7 @@ const { getConfig, isSameOrChildPath, normalizeRel, normalizePathForComparison }
 const { updateRepoPresentation } = require('./ui/repoPresentation');
 
 const SKIP_DIRS = new Set([
-  'node_modules', '.git', 'dist', 'build', 'target', '.venv', 'venv', '__pycache__',
+  'node_modules', '.git', 'dist', 'build', 'out', 'target', '.venv', 'venv', '__pycache__',
   '.idea', '.vscode', '.gradle', 'vendor', 'bin', 'obj', '.next', 'coverage', '.mvn', 'Pods',
 ]);
 const DEFAULT_MAX_REPOS = 64;
@@ -65,12 +65,12 @@ class GitContext extends EventEmitter {
 
   /** Maximum number of repositories discovered by the workspace scan. */
   get maxRepos() {
-    const configured = Number(getConfig('maxRepos', DEFAULT_MAX_REPOS));
+    const configured = Number(this._getConfig('maxRepos', DEFAULT_MAX_REPOS));
     return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : DEFAULT_MAX_REPOS;
   }
 
   get scanDepth() {
-    const configured = Number(getConfig('scanSubfolders', DEFAULT_SCAN_DEPTH));
+    const configured = Number(this._getConfig('scanSubfolders', DEFAULT_SCAN_DEPTH));
     const depth = Math.min(MAX_SCAN_DEPTH, Math.max(0, Number.isFinite(configured) ? Math.floor(configured) : DEFAULT_SCAN_DEPTH));
     return depth > 0 ? depth + 1 : depth;
   }
@@ -194,7 +194,7 @@ class GitContext extends EventEmitter {
       current = parent;
     }
     try {
-      const { stdout } = await execFileAsync(getConfig('gitPath', 'git') || 'git', [
+      const { stdout } = await execFileAsync(this._getConfig('gitPath', 'git') || 'git', [
         '-C', fileDirectory, 'rev-parse', '--show-toplevel',
       ], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
       const topLevel = stdout.trim();
@@ -331,7 +331,7 @@ class GitContext extends EventEmitter {
   }
 
   async refreshAll(opts) {
-    const limit = Math.min(32, Math.max(1, Number(getConfig('refreshConcurrency', DEFAULT_REFRESH_CONCURRENCY)) || DEFAULT_REFRESH_CONCURRENCY));
+    const limit = Math.min(32, Math.max(1, Number(this._getConfig('refreshConcurrency', DEFAULT_REFRESH_CONCURRENCY)) || DEFAULT_REFRESH_CONCURRENCY));
     await mapWithPool(this.repos, (repo) => repo.refresh(opts).catch(() => {}), limit);
   }
 

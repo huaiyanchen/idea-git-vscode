@@ -59,7 +59,14 @@
 - 界面与缺陷：Log 三栏响应式、顶栏按钮不再被挤出视口、`.r-hdr` 补 flex；弹层 placeholder 按场景；分支菜单补分支名；Today/Yesterday 本地化；关闭标注清热力图；DAG 泳道不再覆写主干轨；Windows decorations 盘符大小写归一化；Push 弹窗逐仓容错。
 - 验证：`npm test` 139 项全量通过（含 `core.autocrlf=true/false` 干净检出），`npm run build` 通过；VSIX 打包并解包确认包含 `extension/package.nls.zh-cn.json`（en/zh 各 167 键）。
 
-## 6. v1.1.3 健壮性收尾记录（2026-12-15）
+## 6. v1.1.4 深层仓库发现与多仓辨识记录（2026-12-16）
+
+- 扫描：默认 `scanSubfolders=3`，设置 schema 与代码上限统一为 6；按工作区根为第 1 层的口径发现第 4 层仓库。`scanNestedRepos` 默认开启，关闭时保留命中仓库不继续下钻的旧行为。
+- 预算与自适应：全量及按需扫描各使用 20000 目录 / 3 秒预算，截断写输出通道；`ensureRepoForFile` 对未归属目录加深扫描，按目录去重、注册并触发 UI 刷新，归属仍取最长仓库根。
+- 显示与配色：`Repo.name` 不变，新增 `displayName/rootColor`；同名仓库逐级加长路径、跨工作区用绝对路径兜底；独立 16 色 root 调色板按全体规范 root 排序后贪心分配，超出后按 hash 生成 HSL 并去重，避免撞色与死循环。Log 与 Commit 的色条/色点提供完整 root tooltip。
+- 验证：`npm test` 163 项通过（普通及 `core.autocrlf=true` 各一次）；真实 `/mnt/d/finedev/product` 断言 14 个仓库全部发现，14 色互异，扫描约 1.5 秒；22500 目录合成树在约 3.00 秒触顶。新增用例覆盖深度、嵌套开关、预算、按需注册、归属、同名、跨工作区与 17/20 个仓库的配色。VSIX 39 files、无 `test/`、en/zh nls 各 168 键且键集一致。
+
+## 7. v1.1.3 健壮性收尾记录（2026-12-15）
 
 - 并发上限运行时夹到 32：`src/extension.js` 的后台轮询与 `src/context.js` 的 `refreshAll` 都改成 `Math.min(32, Math.max(1, ...))`，设置里手填 1000 不再生效。
 - 行内 Blame 指纹加 ctime：`_workspaceFingerprint` 返回 `mtimeMs:size:ctimeMs`，消掉 mtime 粒度为 1 秒的文件系统上"同秒同大小改写仍命中旧缓存"的残余边界。
@@ -67,14 +74,7 @@
 - 新增护栏：合帧 1 秒上限（连续事件下至少刷一次且不重复刷）、并发 clamp 到 32、指纹同秒同大小改写、Unicode 空白分支名照常传递。
 - 验证：`npm test` 151 项全量通过（`core.autocrlf=true/false` 干净检出各一次），`npm run build` 通过；VSIX 打包 38 files、包内无 `test/`、en/zh nls 各 167 键键集一致。
 
-## 6.1. v1.1.4 深层仓库发现与多仓辨识记录（2026-12-16）
-
-- 扫描：默认 `scanSubfolders=3`，设置 schema 与代码上限统一为 6；按工作区根为第 1 层的口径发现第 4 层仓库。`scanNestedRepos` 默认开启，关闭时保留命中仓库不继续下钻的旧行为。
-- 预算与自适应：全量及按需扫描各使用 20000 目录 / 3 秒预算，截断写输出通道；`ensureRepoForFile` 对未归属目录加深扫描，按目录去重、注册并触发 UI 刷新，归属仍取最长仓库根。
-- 显示与配色：`Repo.name` 不变，新增 `displayName/rootColor`；同名仓库逐级加长路径、跨工作区用绝对路径兜底；独立 16 色 root 调色板按全体规范 root 排序后贪心分配，超出后按 hash 生成 HSL 并去重，避免撞色与死循环。Log 与 Commit 的色条/色点提供完整 root tooltip。
-- 验证：`npm test` 162 项通过（普通及 `core.autocrlf=true` 各一次）；真实 `/mnt/d/finedev/product` 断言 14 个仓库全部发现，14 色互异，扫描约 1.49 秒；22500 目录合成树在约 3.00 秒触顶。新增用例覆盖深度、嵌套开关、预算、按需注册、归属、同名、跨工作区与 17/20 个仓库的配色。VSIX 39 files、无 `test/`、en/zh nls 各 168 键且键集一致。
-
-## 7. v1.1.1 热修记录（2026-12-15）
+## 8. v1.1.1 热修记录（2026-12-15）
 
 - 仓库发现：`discoverRepos` 支持从工作区子目录向上登记父仓库，默认向下扫描深度提升到 2；新增幂等 `ensureRepoForFile`，资源管理器中的外部/深层文件可动态注册正确仓库。
 - 路径归一化：优先使用真实路径，Windows 比较忽略盘符与目录大小写，并覆盖空格和中文路径场景。
@@ -87,7 +87,7 @@
 - Log 弹层：顶部坐标保留 4px 下限，超高弹层按视口收缩；日期与视图选项按钮停止冒泡，弹层不再被自身点击关闭。
 - 验证：`npm test` 97 项全量通过（含 `core.autocrlf=true/false` 干净检出），`npm run build` 通过；VSIX 打包并解包确认包含 `extension/package.nls.zh-cn.json`。
 
-## 8. 复核修复记录（第二轮）
+## 9. 复核修复记录（第二轮）
 
 - 修复 Log 面板内联脚本多余 `+` 与重复 `acquireVsCodeApi`，分栏拖拽与宽度持久化恢复生效。
 - 选区历史改用 `\x00` 分隔解析，先执行 Git 再开面板；Shelf 改用 `git add -N` 生成标准补丁并区分新增/修改。
@@ -95,14 +95,14 @@
 - 侧边栏 Log 回到单仓口径并恢复 `ideaGit.logFiltered` 与筛选摘要；分支树补齐 ahead/behind/gone。
 - Shelf 视图与 unshelvePick 统一读补丁搁置，标准 git stash 单列一组；菜单 when 条件与快捷键补齐 IDEA 约定。
 
-## 9. 第三轮审查修复
+## 10. 第三轮审查修复
 
 - 测试与行尾：`.gitattributes` 统一 LF，Webview 解析正则兼容 CRLF，仓库测试固定 `core.autocrlf` 并使用实际分支名。
 - Blame：热力图按 8 档量化、作者色相稳定映射、`-w/-M/-C` 独立开关、Show Diff 走 `repoRoot` 解析仓库。
 - 冲突：仅保留「保留冲突两侧」语义并先打开文件，合并编辑器打开失败时回落三方 diff，`mergeEditorAvailable` 用后复位。
 - 比较与历史：Compare Versions 与 Squash 按提交时间排序，对比视图本地化并使用目录树，右侧文件支持反向撤销且错误提示本地化。
 
-## 10. 后续可选增强清单
+## 11. 后续可选增强清单
 
 1. **扩展自动化测试覆盖**：目前已有清单冒烟与解析器/缓存单元测试（11 项），后续可补充真实临时仓库的 `git` 写操作测试（`actions.js`）以及 Commit / Log 面板假 DOM 交互测试。
 2. **历史归档资料**：早期未随 VSIX 打包的参考截图与过程笔记（`docs/idea-vcs-features.md`、`docs/reference/`、`research/screenshots/`、`SESSION.md`）按需补录即可，不影响开发与发布。

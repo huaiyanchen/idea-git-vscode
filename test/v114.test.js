@@ -89,14 +89,19 @@ test('v1.1.4 returns for more than sixteen same-named repositories without reusi
 
 test('v1.1.4 scanSubfolders zero only discovers a repository at the workspace root', async (t) => {
   resetSettings(t);
-  const workspace = repository(fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v114-zero-')));
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v114-zero-'));
   repository(path.join(workspace, 'child'));
   settings.scanSubfolders = 0;
   const ctx = context();
   await ctx.discoverRepos([workspace]);
-  assert.deepEqual(roots(ctx), [path.resolve(workspace)]);
+  assert.deepEqual(roots(ctx), [], 'depth zero does not look below the workspace root');
   delete settings.scanSubfolders;
   ctx.dispose();
+
+  const deep = context();
+  await deep.discoverRepos([workspace]);
+  assert.deepEqual(roots(deep), [path.resolve(path.join(workspace, 'child'))], 'the default depth finds a repository one level below the workspace root');
+  deep.dispose();
 });
 
 test('v1.1.4 scanNestedRepos false retains repositories but does not descend into them', async (t) => {
@@ -206,4 +211,27 @@ test('v1.1.4 disambiguates same-named repositories and assigns distinct stable r
   await ctx.discoverRepos([workspace]);
   assert.deepEqual(ctx.repos.map((repo) => repo.rootColor), secondScanColors);
   ctx.dispose();
+});
+
+test('v1.1.4 adaptive scan honours the nested repository switch', async (t) => {
+  resetSettings(t);
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v114-adaptive-nested-'));
+  const outer = repository(path.join(workspace, 'outer'));
+  const inner = repository(path.join(outer, 'inner'));
+  settings.scanSubfolders = 0;
+
+  settings.scanNestedRepos = false;
+  const closed = context();
+  await closed.discoverRepos([workspace]);
+  assert.deepEqual(roots(closed), [], 'the initial scan stays at the workspace root');
+  await closed.scanReposAround(outer, undefined);
+  assert.deepEqual(roots(closed), [path.resolve(outer)], 'the adaptive scan must not descend into a repository when nested scanning is off');
+  closed.dispose();
+
+  settings.scanNestedRepos = true;
+  const open = context();
+  await open.discoverRepos([workspace]);
+  await open.scanReposAround(outer, undefined);
+  assert.deepEqual(roots(open), [path.resolve(outer), path.resolve(inner)].sort(), 'the adaptive scan discovers the nested repository when nested scanning is on');
+  open.dispose();
 });
