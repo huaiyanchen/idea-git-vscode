@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.4
+
+### Repository discovery and presentation
+
+- Discover repositories at deeper workspace levels by default, raise both depth caps to 6, and optionally descend into repository directories with `ideaGit.scanNestedRepos`.
+- Bound initial and on-demand scans to 20000 directories or 3 seconds and report truncation in the output channel. Adaptive scans register repositories for Branches and Commit views without rescanning the whole workspace.
+- Keep the innermost repository as the owner of nested files. Disambiguate duplicate repository names with progressively longer paths and give roots stable, distinct colors in Log and Commit views.
+- Preserve distinct names across workspace folders and allocate extra colors without blocking when more than sixteen repositories share a basename.
+
 ## 1.1.3
 
 ### Robustness

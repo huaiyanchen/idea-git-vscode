@@ -67,6 +67,13 @@
 - 新增护栏：合帧 1 秒上限（连续事件下至少刷一次且不重复刷）、并发 clamp 到 32、指纹同秒同大小改写、Unicode 空白分支名照常传递。
 - 验证：`npm test` 151 项全量通过（`core.autocrlf=true/false` 干净检出各一次），`npm run build` 通过；VSIX 打包 38 files、包内无 `test/`、en/zh nls 各 167 键键集一致。
 
+## 6.1. v1.1.4 深层仓库发现与多仓辨识记录（2026-12-16）
+
+- 扫描：默认 `scanSubfolders=3`，设置 schema 与代码上限统一为 6；按工作区根为第 1 层的口径发现第 4 层仓库。`scanNestedRepos` 默认开启，关闭时保留命中仓库不继续下钻的旧行为。
+- 预算与自适应：全量及按需扫描各使用 20000 目录 / 3 秒预算，截断写输出通道；`ensureRepoForFile` 对未归属目录加深扫描，按目录去重、注册并触发 UI 刷新，归属仍取最长仓库根。
+- 显示与配色：`Repo.name` 不变，新增 `displayName/rootColor`；同名仓库逐级加长路径、跨工作区用绝对路径兜底；独立 16 色 root 调色板按全体规范 root 排序后贪心分配，超出后按 hash 生成 HSL 并去重，避免撞色与死循环。Log 与 Commit 的色条/色点提供完整 root tooltip。
+- 验证：`npm test` 162 项通过（普通及 `core.autocrlf=true` 各一次）；真实 `/mnt/d/finedev/product` 断言 14 个仓库全部发现，14 色互异，扫描约 1.49 秒；22500 目录合成树在约 3.00 秒触顶。新增用例覆盖深度、嵌套开关、预算、按需注册、归属、同名、跨工作区与 17/20 个仓库的配色。VSIX 39 files、无 `test/`、en/zh nls 各 168 键且键集一致。
+
 ## 7. v1.1.1 热修记录（2026-12-15）
 
 - 仓库发现：`discoverRepos` 支持从工作区子目录向上登记父仓库，默认向下扫描深度提升到 2；新增幂等 `ensureRepoForFile`，资源管理器中的外部/深层文件可动态注册正确仓库。

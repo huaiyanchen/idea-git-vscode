@@ -44,6 +44,19 @@ npm run make-sample # 生成 sample/ 样例仓库用于 F5 调试
 - **Annotate / Blame（`Alt+B`）**：默认启用 `-w -M -C`，行内幽灵提示 + 全文件左侧槽注释，Hover 支持跳转 Git Log 与 **Annotate Previous Revision**；`Alt+Shift+H` 查看选中行历史（`git log -L`）。
 - **Shelf & Patch & Conflicts**：Shelf 支持 `Unshelve (Ctrl+Shift+U)`、`Create Patch…`、`Apply Patch…`、`Import Patch to Shelf…`；冲突解决器支持 `Accept Yours` / `Accept Theirs` / 打开合并编辑器。
 
+## v1.1.4 深层仓库发现与多仓辨识
+
+- `ideaGit.scanSubfolders` 默认提升至 3（按工作区根为第 1 层可发现第 4 层仓库），设置界面与运行时上限统一为 6；新增 `ideaGit.scanNestedRepos`（默认开启）继续发现仓库内部嵌套的仓库。
+- 快速扫描与按需加深扫描均有 20000 个目录 / 3 秒预算，触顶写入输出通道。打开或切换到未归属文件时只扫描对应子树，发现的仓库进入 `ctx.repos`，Branches 与 Commit 面板随之刷新。
+- 文件归属保持最内层仓库优先。同名仓库用逐级加长的路径消歧，跨工作区以绝对路径兜底；Log 与 Commit 增加独立 root 调色板的色条/色点，并显示完整路径。
+
+## v1.1.3 健壮性收尾
+
+- 刷新并发数在运行时也夹到 32：设置里手改成 1000 也不会一次拉起全部仓库（`src/extension.js` 轮询与 `src/context.js` 的 `refreshAll`）。
+- 行内 Blame 的缓存指纹加上 ctime：在 mtime 粒度为 1 秒的文件系统上，同秒内同大小的改写不再命中旧归属。
+- 分支名判定只挡 ASCII 空白与控制符：含 NBSP 等 Unicode 空白的名字仍能正常筛选，不再静默退化成"全部提交"。
+- 持续仓库事件下的界面合帧行为补上回归护栏，1 秒上限被改坏时测试会失败。
+
 ## v1.1.2 多仓性能与界面修复
 
 - 多仓打开时的进程风暴收敛：仓库刷新走并发池（`ideaGit.refreshConcurrency`，默认 4），保存文件只刷新它所属的那一个仓库，后台轮询降为 50 秒且只读工作区状态，窗口聚焦只做轻量刷新。
@@ -53,13 +66,6 @@ npm run make-sample # 生成 sample/ 样例仓库用于 F5 调试
 - 仓库数量上限改为可配置（`ideaGit.maxRepos`，默认 64），扫描时跳过更多常见的构建产物目录。
 - 界面修复：Log 面板三栏随窗口宽度收缩、顶栏按钮不再被挤出视口、改动文件标题栏不再挤成一团；弹层搜索提示按场景区分，分支菜单补齐分支名，日志里的"今天/昨天"随语言切换。
 - 缺陷修复：关闭 Blame 标注后热力图不再残留；提交图不再把提交画到主干轨；Windows 下资源管理器状态角标恢复正常；Push Commits 窗口某个仓库失败时不再打不开整个窗口。
-
-## v1.1.3 健壮性收尾
-
-- 刷新并发数在运行时也夹到 32：设置里手改成 1000 也不会一次拉起全部仓库（`src/extension.js` 轮询与 `src/context.js` 的 `refreshAll`）。
-- 行内 Blame 的缓存指纹加上 ctime：在 mtime 粒度为 1 秒的文件系统上，同秒内同大小的改写不再命中旧归属。
-- 分支名判定只挡 ASCII 空白与控制符：含 NBSP 等 Unicode 空白的名字仍能正常筛选，不再静默退化成"全部提交"。
-- 持续仓库事件下的界面合帧行为补上回归护栏，1 秒上限被改坏时测试会失败。
 
 ## v1.1.1 热修
 
