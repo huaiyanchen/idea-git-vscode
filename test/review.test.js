@@ -1063,9 +1063,38 @@ test('v1.1.6 the commit panel clears the other checked files when focusing a sin
   const handler = match[1];
   assert.ok(handler.includes('state.checked = new Set()'), 'focusing a file clears the other checked files');
   assert.ok(handler.includes('exclusive'), 'the handler honours the exclusive flag');
+  const cleared = handler.indexOf('state.checked = new Set()');
+  const checked = handler.indexOf('state.checked.add(id)');
+  assert.ok(cleared >= 0 && checked > cleared, 'the other checked files are cleared before the focused file is checked');
 });
 
-test('v1.1.6 the commit panel keeps the other checked files when the caller opts out', () => {
+test('v1.1.6 the commit panel keeps the other checked files when the caller opts out', async () => {
+  const { CommitPanelProvider } = require('../src/views/commitPanel');
+  const repo = {
+    root: '/repo',
+    name: 'repo',
+    state: { entries: [], branch: 'main', operation: 'none', refs: { local: [], remote: [], tags: [] } },
+  };
+  const ctx = {
+    repos: [repo],
+    getChangelists: () => ({ activeId: 'default', lists: [{ id: 'default', name: 'Changes', comment: '' }], assignments: {} }),
+    refreshAll: async () => {
+      repo.state.entries = [
+        { path: 'a.txt', status: 'M', untracked: false, ignored: false },
+        { path: 'b.txt', status: 'M', untracked: false, ignored: false },
+      ];
+    },
+  };
+  const provider = new CommitPanelProvider(ctx);
+  const posted = [];
+  provider._view = { show() {}, webview: { postMessage: (msg) => posted.push(msg) } };
+  await provider.focusFilesForCommit([{ repoRoot: '/repo', relPath: 'a.txt' }], { exclusive: false });
+  const focus = posted.find((msg) => msg.type === 'focusFiles');
+  assert.ok(focus, 'the focus message is sent');
+  assert.equal(focus.exclusive, false, 'a caller can ask for the other checked files to be kept');
+});
+
+test('v1.1.6 the commit panel honours the exclusive flag in the webview handler', () => {
   const source = fs.readFileSync(require.resolve('../src/views/commitPanel'), 'utf8');
   const client = source.slice(source.indexOf('const COMMIT_CLIENT_JS = `'), source.indexOf('</script>'));
   const match = client.match(/msg\.type === 'focusFiles'([\s\S]{0,400})/);
