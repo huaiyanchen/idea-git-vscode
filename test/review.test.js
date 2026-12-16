@@ -68,6 +68,21 @@ function git(root, ...args) {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 }
 
+// Creating a symbolic link needs developer mode on Windows. The tests that
+// rely on one are skipped there instead of failing on the host.
+function makeSymlink(target, link, t) {
+  try {
+    fs.symlinkSync(target, link, 'dir');
+    return true;
+  } catch (error) {
+    if (['EPERM', 'EACCES', 'ENOSYS'].includes(error.code)) {
+      t.skip(`symbolic links are not available on this host (${error.code})`);
+      return false;
+    }
+    throw error;
+  }
+}
+
 let BASE_BRANCH = '';
 
 function setupRepo() {
@@ -250,10 +265,10 @@ test('ensureRepoForFile dynamically registers outside repository files idempoten
   ctx.dispose();
 });
 
-test('discoverRepos deduplicates symlinked workspace roots and emits an initial active repository', async () => {
+test('discoverRepos deduplicates symlinked workspace roots and emits an initial active repository', async (t) => {
   const repoRoot = setupRepo();
   const link = `${repoRoot}-link`;
-  fs.symlinkSync(repoRoot, link, 'dir');
+  if (!makeSymlink(repoRoot, link, t)) return;
   const ctx = new GitContext({ workspaceState: { get: (_k, fallback) => fallback } });
   let activeEvents = 0;
   ctx.on('activeRepoChanged', () => { activeEvents += 1; });
@@ -264,13 +279,13 @@ test('discoverRepos deduplicates symlinked workspace roots and emits an initial 
   ctx.dispose();
 });
 
-test('nested repositories keep their lexical roots for stable persistence keys', async () => {
+test('nested repositories keep their lexical roots for stable persistence keys', async (t) => {
   const realWorkspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-nested-'));
   const nested = path.join(realWorkspace, 'modules', 'nested-repo');
   fs.mkdirSync(nested, { recursive: true });
   git(nested, 'init');
   const workspace = `${realWorkspace}-link`;
-  fs.symlinkSync(realWorkspace, workspace, 'dir');
+  if (!makeSymlink(realWorkspace, workspace, t)) return;
   const ctx = new GitContext({ workspaceState: { get: (_k, fallback) => fallback } });
   await ctx.discoverRepos([{ uri: { fsPath: workspace } }]);
   const nestedRepo = ctx.repos.find((repo) => path.basename(repo.root) === 'nested-repo');
@@ -279,10 +294,10 @@ test('nested repositories keep their lexical roots for stable persistence keys',
   ctx.dispose();
 });
 
-test('changelist and favorite keys migrate from the real path of v1.1.1', async () => {
+test('changelist and favorite keys migrate from the real path of v1.1.1', async (t) => {
   const realRoot = setupRepo();
   const root = `${realRoot}-link`;
-  fs.symlinkSync(realRoot, root, 'dir');
+  if (!makeSymlink(realRoot, root, t)) return;
   const ctx = new GitContext({ workspaceState: { get: (_k, fallback) => fallback } });
   const legacyRoot = fs.realpathSync(realRoot);
   assert.notEqual(legacyRoot, root, 'the legacy root differs from the lexical root');
@@ -294,20 +309,20 @@ test('changelist and favorite keys migrate from the real path of v1.1.1', async 
   ctx.dispose();
 });
 
-test('repoRelativePath rejects paths that escape the repository', () => {
+test('repoRelativePath rejects paths that escape the repository', (t) => {
   const root = setupRepo();
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-outside-'));
   const link = path.join(root, 'escape');
-  fs.symlinkSync(outside, link, 'dir');
+  if (!makeSymlink(outside, link, t)) return;
   fs.writeFileSync(path.join(outside, 'f.txt'), 'x\n');
   assert.equal(repoRelativePath(root, path.join(link, 'f.txt')), 'escape/f.txt');
   assert.equal(repoRelativePath(root, path.join(outside, 'f.txt')), null);
 });
 
-test('repoRelativePath resolves a missing file through a symlinked workspace', () => {
+test('repoRelativePath resolves a missing file through a symlinked workspace', (t) => {
   const root = setupRepo();
   const link = `${root}-link`;
-  fs.symlinkSync(root, link, 'dir');
+  if (!makeSymlink(root, link, t)) return;
   const missing = path.join(link, 'deep', 'nested', 'newfile.txt');
   const rel = repoRelativePath(root, missing);
   assert.ok(rel, 'the missing file still resolves to a repository path');
@@ -315,20 +330,20 @@ test('repoRelativePath resolves a missing file through a symlinked workspace', (
   assert.equal(rel, 'deep/nested/newfile.txt');
 });
 
-test('the normalized path cache recomputes after the TTL expires', () => {
+test('the normalized path cache recomputes after the TTL expires', (t) => {
   const util = require('../src/util');
   const root = setupRepo();
   const target = path.join(root, 'target');
   fs.mkdirSync(target);
   const link = path.join(root, 'link');
-  fs.symlinkSync(target, link, 'dir');
+  if (!makeSymlink(target, link, t)) return;
   let now = Date.now();
   util.setNormalizedPathCacheOptions({ now: () => now, ttlMs: 1000, reset: true });
   try {
     assert.equal(normalizePathForComparison(link), fs.realpathSync(target));
     const other = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-ttl-'));
     fs.unlinkSync(link);
-    fs.symlinkSync(other, link, 'dir');
+    if (!makeSymlink(other, link, t)) return;
     assert.equal(normalizePathForComparison(link), fs.realpathSync(target), 'the cached value survives inside the TTL');
     now += 5000;
     assert.equal(normalizePathForComparison(link), fs.realpathSync(other), 'the value is recomputed after the TTL');
@@ -411,10 +426,10 @@ test('concurrent file commands do not swallow each other’s message', async () 
   assert.equal(new Set(warnings).size, 2, 'the two messages differ');
 });
 
-test('symlinked workspace file commands keep repository-relative paths', async () => {
+test('symlinked workspace file commands keep repository-relative paths', async (t) => {
   const repoRoot = setupRepo();
   const link = `${repoRoot}-link`;
-  fs.symlinkSync(repoRoot, link, 'dir');
+  if (!makeSymlink(repoRoot, link, t)) return;
   const file = path.join(link, 'deep', 'nested', 'file.txt');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, 'content\n');
@@ -514,13 +529,13 @@ test('Windows path comparisons normalize drive letter, case, spaces and Chinese 
   assert.equal(isSameOrChildPath('C:\\Work\\RepoA', 'c:\\work\\repo-ab\\file.txt', 'win32'), false);
 });
 
-test('path normalization refreshes when a nonexistent path becomes a symlink', () => {
+test('path normalization refreshes when a nonexistent path becomes a symlink', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-path-'));
   const target = path.join(root, 'target');
   const link = path.join(root, 'link');
   fs.mkdirSync(target);
   assert.equal(normalizePathForComparison(link), link);
-  fs.symlinkSync(target, link, 'dir');
+  if (!makeSymlink(target, link, t)) return;
   assert.equal(normalizePathForComparison(link), fs.realpathSync(target));
 });
 

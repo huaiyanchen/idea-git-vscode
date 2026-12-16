@@ -327,6 +327,8 @@ test('the file status badge survives the Windows drive letter case (C10)', () =>
   assert.ok(decoration, 'the badge is found for a lower case drive letter');
   assert.equal(decoration.badge, 'M');
   assert.equal(normalizeDecorationPath('F:\\Repo\\A.txt', 'win32'), normalizeDecorationPath('f:/repo/a.txt', 'win32'));
+  // The platform argument has to be honoured: on a Windows host the posix
+  // case has to keep the posix root instead of the drive of the host.
   assert.equal(normalizeDecorationPath('/Repo/A.txt', 'linux'), '/Repo/A.txt', 'other platforms keep the case');
 });
 

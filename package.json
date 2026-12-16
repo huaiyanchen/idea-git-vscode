@@ -1543,6 +1543,6 @@
     "vscode:prepublish": "node scripts/build.js",
     "test": "node scripts/build.js && node --test test/*.test.js",
     "make-sample": "node scripts/make-sample.js",
-    "package": "npx --yes @vscode/vsce package --out dist/"
+    "package": "mkdir -p dist && npx --yes @vscode/vsce package --out dist/"
   }
 }

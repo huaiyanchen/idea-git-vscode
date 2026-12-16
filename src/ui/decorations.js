@@ -14,7 +14,7 @@ const { normalizeRel } = require('../util');
  */
 function normalizeDecorationPath(input, platform = process.platform) {
   if (!input) return '';
-  const pathApi = platform === 'win32' ? path.win32 : path;
+  const pathApi = platform === 'win32' ? path.win32 : platform === 'linux' ? path.posix : path;
   let value = pathApi.resolve(String(input));
   if (platform === 'win32') {
     value = value.replace(/\//g, '\\').toLowerCase();
