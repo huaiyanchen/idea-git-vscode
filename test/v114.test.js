@@ -122,29 +122,30 @@ test('v1.1.4 repository scanning stops at the time budget and reports truncation
   resetSettings(t);
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v114-budget-'));
   t.after(() => { fs.rmSync(workspace, { recursive: true, force: true }); });
-  // The clock is moved past the deadline, so the scan stops on the time
-  // budget. It never walks the tree, so the tree stays small on purpose:
-  // the directory budget is covered by the adaptive scan case below.
-  for (let index = 0; index < 4; index += 1) {
+  // The clock ticks once per call, so the scan walks a good part of the tree
+  // before it reaches the deadline. Visiting more than one directory matters:
+  // "the truncation is reported once" is only a real guard when the scan
+  // could have reported it more than once.
+  for (let index = 0; index < 40; index += 1) {
     const branch = path.join(workspace, `branch-${index}`);
-    for (let child = 0; child < 3; child += 1) fs.mkdirSync(path.join(branch, `child-${child}`), { recursive: true });
+    for (let child = 0; child < 100; child += 1) fs.mkdirSync(path.join(branch, `child-${child}`), { recursive: true });
   }
   const now = Date.now;
   let clock = 0;
-  Date.now = () => clock;
+  Date.now = () => clock++;
   logs.length = 0;
   const ctx = context();
   try {
     const started = performance.now();
     const scan = ctx.discoverRepos([workspace]);
-    clock += 3001;
     await scan;
     const elapsed = performance.now() - started;
     assert.ok(elapsed < 30000, `scan did not finish within its budget: ${elapsed}ms`);
     const truncation = logs.find((line) => line.includes('Repository scan stopped'));
     assert.ok(truncation, 'budget truncation must be logged');
     assert.ok(truncation.includes('3000ms'), 'the truncation names the time budget');
-    assert.match(truncation, /after visiting 1 directories/, 'the scan stops on the deadline, not on the directory count');
+    const visited = Number((truncation.match(/after visiting (\d+) directories/) || [])[1]);
+    assert.ok(visited > 1, `the scan has to visit more than one directory, otherwise "reported once" proves nothing (visited ${visited})`);
     assert.equal(logs.filter((line) => line.includes('Repository scan stopped')).length, 1, 'the truncation is reported once');
   } finally {
     Date.now = now;
