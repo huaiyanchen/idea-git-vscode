@@ -1131,3 +1131,38 @@ test('v1.1.6 the commit panel honours the exclusive flag in the webview handler'
   const handler = focusFilesHandler(client);
   assert.ok(handler.includes('msg.exclusive !== false'), 'the exclusive flag decides whether the selection is cleared');
 });
+
+test('v1.1.6 the exclusive option survives until the webview is ready', async () => {
+  const { CommitPanelProvider } = require('../src/views/commitPanel');
+  const repo = {
+    root: '/repo',
+    name: 'repo',
+    state: { entries: [], branch: 'main', operation: 'none', refs: { local: [], remote: [], tags: [] } },
+  };
+  const ctx = {
+    repos: [repo],
+    getChangelists: () => ({ activeId: 'default', lists: [{ id: 'default', name: 'Changes', comment: '' }], assignments: {} }),
+    refreshAll: async () => {
+      repo.state.entries = [{ path: 'a.txt', status: 'M', untracked: false, ignored: false }];
+    },
+  };
+  const provider = new CommitPanelProvider(ctx);
+  // The webview is not there yet, so the request has to wait for it.
+  await provider.focusFilesForCommit([{ repoRoot: '/repo', relPath: 'a.txt' }], { exclusive: false });
+  assert.ok(provider._pendingFocusFiles, 'the request waits for the webview');
+  assert.equal(provider._pendingFocusOptions && provider._pendingFocusOptions.exclusive, false, 'the option waits with the request');
+  const posted = [];
+  provider.resolveWebviewView({
+    show: () => {},
+    webview: {
+      options: {},
+      html: '',
+      postMessage: (msg) => posted.push(msg),
+      onDidReceiveMessage: () => ({ dispose() {} }),
+    },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  const focus = posted.find((msg) => msg.type === 'focusFiles');
+  assert.ok(focus, 'the request is replayed once the webview is there');
+  assert.equal(focus.exclusive, false, 'the opt out survives the wait');
+});
