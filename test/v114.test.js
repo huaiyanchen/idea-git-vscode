@@ -353,3 +353,107 @@ test('v1.1.4 root colors do not reuse the graph lane colors', () => {
   const overlap = ROOT_COLORS.filter((color) => laneColors.includes(color));
   assert.deepEqual(overlap, [], 'the root palette must not reuse the graph lane colors');
 });
+
+test('v1.1.5 a file in a repository nested below the scan depth stays with the inner repository', async (t) => {
+  resetSettings(t);
+  settings.scanSubfolders = 1;
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v115-nested-owner-'));
+  const outer = repository(path.join(workspace, 'outer'));
+  const inner = repository(path.join(outer, 'modules', 'inner'));
+  const ctx = context();
+  await ctx.discoverRepos([workspace]);
+  assert.deepEqual(roots(ctx), [path.resolve(outer)], 'the inner repository is deeper than the scan reaches');
+  const repo = await ctx.ensureRepoForFile(path.join(inner, 'file.txt'));
+  assert.equal(path.resolve(repo.root), path.resolve(inner), 'the innermost repository owns the file');
+  assert.ok(roots(ctx).includes(path.resolve(inner)), 'the inner repository joins the repository list');
+  ctx.dispose();
+});
+
+test('v1.1.5 the nested repository probe does not steal files from the outer repository', async (t) => {
+  resetSettings(t);
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v115-nested-outer-'));
+  const outer = repository(path.join(workspace, 'outer'));
+  const inner = repository(path.join(outer, 'modules', 'inner'));
+  const ctx = context();
+  ctx.repos = [{ root: outer, dispose() {} }, { root: inner, dispose() {} }];
+  ctx.scanReposAround = async () => {};
+  assert.equal(path.resolve((await ctx.ensureRepoForFile(path.join(outer, 'file.txt'))).root), path.resolve(outer));
+  assert.equal(path.resolve((await ctx.ensureRepoForFile(path.join(inner, 'file.txt'))).root), path.resolve(inner));
+  ctx.dispose();
+});
+
+test('v1.1.5 a newly discovered repository brings its siblings into the list', async (t) => {
+  resetSettings(t);
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v115-sibling-'));
+  const sibling = repository(path.join(workspace, 'a', 'b', 'c', 'd', 'sibling'));
+  const target = repository(path.join(workspace, 'a', 'b', 'c', 'd', 'target'));
+  const ctx = context();
+  await ctx.discoverRepos([workspace]);
+  assert.deepEqual(roots(ctx), [], 'the scan depth does not reach the repositories');
+  const repo = await ctx.ensureRepoForFile(path.join(target, 'file.txt'));
+  assert.equal(path.resolve(repo.root), path.resolve(target));
+  await ctx.waitForAdaptiveScans();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await ctx.waitForAdaptiveScans();
+  assert.ok(roots(ctx).includes(path.resolve(sibling)), 'the sibling repository is discovered as well');
+  ctx.dispose();
+});
+
+test('v1.1.5 the on-demand scan only runs for files outside the known repositories', async (t) => {
+  resetSettings(t);
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v115-trigger-'));
+  const known = repository(path.join(workspace, 'known'));
+  const ctx = context();
+  await ctx.discoverRepos([workspace]);
+  assert.deepEqual(roots(ctx), [path.resolve(known)]);
+  let scans = 0;
+  const originalScan = ctx.scanReposAround.bind(ctx);
+  ctx.scanReposAround = async (...args) => { scans += 1; return originalScan(...args); };
+  await ctx.ensureRepoForFile(path.join(known, 'file.txt'));
+  await ctx.waitForAdaptiveScans();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await ctx.waitForAdaptiveScans();
+  assert.equal(scans, 0, 'a file inside a known repository does not trigger the on-demand scan');
+  ctx.dispose();
+});
+
+test('v1.1.5 the on-demand scan stays inside the workspace folder', async (t) => {
+  resetSettings(t);
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v115-parent-'));
+  const workspace = path.join(parent, 'workspace');
+  fs.mkdirSync(workspace, { recursive: true });
+  const outside = repository(path.join(parent, 'outside'));
+  const neighbour = repository(path.join(parent, 'neighbour'));
+  const ctx = context();
+  await ctx.discoverRepos([workspace]);
+  await ctx.ensureRepoForFile(path.join(outside, 'file.txt'));
+  await ctx.waitForAdaptiveScans();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await ctx.waitForAdaptiveScans();
+  assert.ok(!roots(ctx).includes(path.resolve(neighbour)), 'the scan does not climb above the workspace folder');
+  ctx.dispose();
+});
+
+test('v1.1.5 the on-demand scan yields to the event loop between chunks', async (t) => {
+  resetSettings(t);
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v115-chunk-'));
+  for (let index = 0; index < 60; index += 1) {
+    fs.mkdirSync(path.join(workspace, `plain-${index}`, 'nested'), { recursive: true });
+  }
+  const ctx = context();
+  await ctx.discoverRepos([workspace]);
+  // A macro task chain only advances when the scan really hands the event loop
+  // back; a micro task yield would keep the chain frozen for the whole scan.
+  let ticks = 0;
+  let running = true;
+  const tick = () => {
+    if (!running) return;
+    ticks += 1;
+    setImmediate(tick);
+  };
+  setImmediate(tick);
+  await ctx.scanReposAround(workspace, null);
+  running = false;
+  assert.ok(ticks > 5, `the scan did not yield to the event loop between chunks (ticks=${ticks})`);
+  ctx.dispose();
+});

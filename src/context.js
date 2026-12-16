@@ -24,6 +24,7 @@ const SCAN_TIME_LIMIT_MS = 3000;
 const MAX_ADAPTIVE_SCAN_DIRECTORIES = 4000;
 const ADAPTIVE_SCAN_TIME_LIMIT_MS = 3000;
 const ADAPTIVE_SCAN_CHUNK = 10;
+const MAX_NESTED_PROBE_DEPTH = 64;
 const DEFAULT_REFRESH_CONCURRENCY = 4;
 const MAX_MISSING_PROBES = 64;
 const MISSING_PROBE_TTL_MS = 5000;
@@ -247,7 +248,21 @@ class GitContext extends EventEmitter {
     for (const repo of this.repos) {
       if (isSameOrChildPath(repo.root, fsPath) && (!bestAfterScan || repo.root.length > bestAfterScan.root.length)) bestAfterScan = repo;
     }
-    if (bestAfterScan) return bestAfterScan;
+    if (bestAfterScan) {
+      // The file can still belong to a repository nested deeper than the one we
+      // know about, for example when the workspace scan did not reach that
+      // depth. Probe the path with plain file system calls so the innermost
+      // repository keeps the file without waiting for a scan.
+      const nestedRoot = this._findNestedRepoRoot(directory, bestAfterScan.root);
+      if (nestedRoot) {
+        const repo = this.registerRepo(nestedRoot);
+        this._clearMissingProbes(nestedRoot);
+        this._scheduleSiblingScan(nestedRoot);
+        await repo.refresh();
+        return repo;
+      }
+      return bestAfterScan;
+    }
     const lastProbe = this._missingDirectoryProbes.get(path.dirname(fsPath));
     if (lastProbe && Date.now() - lastProbe < MISSING_PROBE_TTL_MS) return null;
     const key = `${this.normalizeRoot(directory)}::${this.normalizeRoot(fsPath)}`;
@@ -274,6 +289,30 @@ class GitContext extends EventEmitter {
     const insideWorkspace = this._workspaceFolders.some((folder) => isSameOrChildPath(folder, parent));
     if (!insideWorkspace) return;
     this._scheduleAdaptiveScan(parent, null);
+  }
+
+  /**
+   * Find a repository that sits between the file and the repository that is
+   * known to contain it. Only plain file system calls are used, so the file
+   * open path stays fast.
+   */
+  _findNestedRepoRoot(fsPath, knownRoot) {
+    const boundary = this.normalizeRoot(knownRoot);
+    const homeDir = path.resolve(os.homedir());
+    let current = path.resolve(fsPath);
+    for (let level = 0; level <= MAX_NESTED_PROBE_DEPTH; level += 1) {
+      const key = this.normalizeRoot(current);
+      if (key === boundary) return null;
+      if (current === homeDir) return null;
+      if (resolveGitDir(current)) {
+        const registered = this.repos.some((repo) => this.normalizeRoot(repo.root) === key);
+        return registered ? null : current;
+      }
+      const parent = path.dirname(current);
+      if (parent === current) return null;
+      current = parent;
+    }
+    return null;
   }
 
   /**
