@@ -1027,3 +1027,48 @@ test('the commit details contain author time, committer, branches and the file t
 });
 
 Module._load = originalLoad;
+
+test('v1.1.6 committing a single file keeps only that file checked', async () => {
+  const { CommitPanelProvider } = require('../src/views/commitPanel');
+  const repo = {
+    root: '/repo',
+    name: 'repo',
+    state: { entries: [], branch: 'main', operation: 'none', refs: { local: [], remote: [], tags: [] } },
+  };
+  const ctx = {
+    repos: [repo],
+    getChangelists: () => ({ activeId: 'default', lists: [{ id: 'default', name: 'Changes', comment: '' }], assignments: {} }),
+    refreshAll: async () => {
+      repo.state.entries = [
+        { path: 'a.txt', status: 'M', untracked: false, ignored: false },
+        { path: 'b.txt', status: 'M', untracked: false, ignored: false },
+      ];
+    },
+  };
+  const provider = new CommitPanelProvider(ctx);
+  const posted = [];
+  provider._view = { show() {}, webview: { postMessage: (msg) => posted.push(msg) } };
+  await provider.focusFilesForCommit([{ repoRoot: '/repo', relPath: 'a.txt' }]);
+  const focus = posted.find((msg) => msg.type === 'focusFiles');
+  assert.ok(focus, 'the focus message is sent');
+  assert.equal(focus.exclusive, true, 'committing a single file is exclusive');
+  assert.deepEqual(focus.ids, ['/repo::a.txt'], 'only the requested file is focused');
+});
+
+test('v1.1.6 the commit panel clears the other checked files when focusing a single file', () => {
+  const source = fs.readFileSync(require.resolve('../src/views/commitPanel'), 'utf8');
+  const client = source.slice(source.indexOf('const COMMIT_CLIENT_JS = `'), source.indexOf('</script>'));
+  const match = client.match(/msg\.type === 'focusFiles'([\s\S]{0,400})/);
+  assert.ok(match, 'the focusFiles handler exists');
+  const handler = match[1];
+  assert.ok(handler.includes('state.checked = new Set()'), 'focusing a file clears the other checked files');
+  assert.ok(handler.includes('exclusive'), 'the handler honours the exclusive flag');
+});
+
+test('v1.1.6 the commit panel keeps the other checked files when the caller opts out', () => {
+  const source = fs.readFileSync(require.resolve('../src/views/commitPanel'), 'utf8');
+  const client = source.slice(source.indexOf('const COMMIT_CLIENT_JS = `'), source.indexOf('</script>'));
+  const match = client.match(/msg\.type === 'focusFiles'([\s\S]{0,400})/);
+  const handler = match[1];
+  assert.ok(handler.includes('msg.exclusive !== false'), 'the exclusive flag decides whether the selection is cleared');
+});

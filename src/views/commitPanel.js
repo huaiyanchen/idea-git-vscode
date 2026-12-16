@@ -779,6 +779,10 @@ const COMMIT_CLIENT_JS = `
       if (msgEl) msgEl.focus();
     } else if (msg.type === 'focusFiles') {
       const wanted = new Set(msg.ids || []);
+      // "Commit File…" is exclusive, like IDEA: focusing a single file commits
+      // that file only, so the other checked files are dropped. A caller that
+      // wants to keep them can say so with exclusive: false.
+      if (msg.exclusive !== false) state.checked = new Set();
       for (const id of wanted) state.checked.add(id);
       state.known = new Set([...state.known, ...wanted]);
       state.selectedId = wanted.values().next().value || null;
@@ -855,7 +859,7 @@ class CommitPanelProvider {
     this._view.webview.postMessage({ type: 'focusMessage' });
   }
 
-  async focusFilesForCommit(files) {
+  async focusFilesForCommit(files, options = {}) {
     if (!this._view) { this._pendingFocusFiles = files; return; }
     // Re-read the git state so files that just entered version control are part
     // of the model; the model alone would still use the cached repository state.
@@ -881,7 +885,7 @@ class CommitPanelProvider {
     }
     this._view.show(true);
     this.refresh(true);
-    this._view.webview.postMessage({ type: 'focusFiles', ids });
+    this._view.webview.postMessage({ type: 'focusFiles', ids, exclusive: options.exclusive !== false });
     this._view.webview.postMessage({ type: 'focusMessage' });
   }
 
