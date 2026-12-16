@@ -398,8 +398,6 @@ class GitContext extends EventEmitter {
         const scanKey = this._scanKey(lexicalDir);
         if (scanned.has(scanKey)) continue;
         scanned.add(scanKey);
-        const repoKey = this.normalizeRoot(lexicalDir);
-        if (seen.has(repoKey) && repoKey !== containingKey) continue;
         budget.visited += 1;
         if (budget.visited > MAX_ADAPTIVE_SCAN_DIRECTORIES || Date.now() >= budget.deadline) {
           budget.exhausted = true;
@@ -407,6 +405,10 @@ class GitContext extends EventEmitter {
           break;
         }
         if (resolveGitDir(lexicalDir)) {
+          // Only a repository needs the normalized key, and resolving it touches
+          // the file system, so it stays off the path of every plain directory.
+          const repoKey = this.normalizeRoot(lexicalDir);
+          if (seen.has(repoKey) && repoKey !== containingKey) continue;
           if (!seen.has(repoKey)) {
             seen.add(repoKey);
             discovered.push(lexicalDir);
