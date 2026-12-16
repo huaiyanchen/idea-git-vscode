@@ -118,13 +118,16 @@ test('v1.1.4 scanNestedRepos false retains repositories but does not descend int
   ctx.dispose();
 });
 
-test('v1.1.4 repository scanning has a directory budget and reports truncation', async (t) => {
+test('v1.1.4 repository scanning stops at the time budget and reports truncation', async (t) => {
   resetSettings(t);
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v114-budget-'));
   t.after(() => { fs.rmSync(workspace, { recursive: true, force: true }); });
-  for (let index = 0; index < 450; index += 1) {
+  // The clock is moved past the deadline, so the scan stops on the time
+  // budget. It never walks the tree, so the tree stays small on purpose:
+  // the directory budget is covered by the adaptive scan case below.
+  for (let index = 0; index < 4; index += 1) {
     const branch = path.join(workspace, `branch-${index}`);
-    for (let child = 0; child < 50; child += 1) fs.mkdirSync(path.join(branch, `child-${child}`), { recursive: true });
+    for (let child = 0; child < 3; child += 1) fs.mkdirSync(path.join(branch, `child-${child}`), { recursive: true });
   }
   const now = Date.now;
   let clock = 0;
@@ -138,7 +141,10 @@ test('v1.1.4 repository scanning has a directory budget and reports truncation',
     await scan;
     const elapsed = performance.now() - started;
     assert.ok(elapsed < 30000, `scan did not finish within its budget: ${elapsed}ms`);
-    assert.ok(logs.some((line) => line.includes('Repository scan stopped') && line.includes('3000ms')), 'budget truncation must be logged');
+    const truncation = logs.find((line) => line.includes('Repository scan stopped'));
+    assert.ok(truncation, 'budget truncation must be logged');
+    assert.ok(truncation.includes('3000ms'), 'the truncation names the time budget');
+    assert.match(truncation, /after visiting 1 directories/, 'the scan stops on the deadline, not on the directory count');
     assert.equal(logs.filter((line) => line.includes('Repository scan stopped')).length, 1, 'the truncation is reported once');
   } finally {
     Date.now = now;
@@ -161,7 +167,9 @@ test('v1.1.4 adaptive scan has a budget and reports truncation', async (t) => {
     await ctx.scanReposAround(workspace, null);
     const elapsed = performance.now() - started;
     assert.ok(elapsed < 30000, `the adaptive scan did not finish within its budget: ${elapsed}ms`);
-    assert.ok(logs.some((line) => line.includes('Adaptive repository scan stopped')), 'the adaptive scan must report that it stopped');
+    const truncation = logs.find((line) => line.includes('Adaptive repository scan stopped'));
+    assert.ok(truncation, 'the adaptive scan must report that it stopped');
+    assert.match(truncation, /after visiting 4001 directories/, 'the scan stops on the directory budget');
     assert.equal(logs.filter((line) => line.includes('Adaptive repository scan stopped')).length, 1, 'the truncation is reported once');
   } finally {
     ctx.dispose();
