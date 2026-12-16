@@ -194,19 +194,19 @@ test('v1.1.4 adaptively registers deep repositories once and refreshes repositor
 test('v1.1.4 disambiguates same-named repositories and assigns distinct stable root colors', async (t) => {
   resetSettings(t);
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v114-same-'));
-  repository(path.join(workspace, 'finedo', 'hxx-dev-run', 'sellstd_service'));
-  repository(path.join(workspace, 'finedo', 'hxx-dev-push', 'sellstd_service'));
-  repository(path.join(workspace, 'enginedaemon'));
+  repository(path.join(workspace, 'group', 'branch-a', 'shared_service'));
+  repository(path.join(workspace, 'group', 'branch-b', 'shared_service'));
+  repository(path.join(workspace, 'standalone_tool'));
   const ctx = context();
   await ctx.discoverRepos([workspace]);
-  const same = ctx.repos.filter((repo) => repo.name === 'sellstd_service');
+  const same = ctx.repos.filter((repo) => repo.name === 'shared_service');
   assert.equal(same.length, 2);
   assert.notEqual(same[0].displayName, same[1].displayName);
-  assert.ok(same.every((repo) => repo.displayName.endsWith('/sellstd_service')));
+  assert.ok(same.every((repo) => repo.displayName.endsWith('/shared_service')));
   assert.notEqual(same[0].rootColor, same[1].rootColor);
   assert.ok(ROOT_COLORS.includes(same[0].rootColor));
-  const uniqueRepo = ctx.repos.find((repo) => repo.name === 'enginedaemon');
-  assert.equal(uniqueRepo.displayName, 'enginedaemon');
+  const uniqueRepo = ctx.repos.find((repo) => repo.name === 'standalone_tool');
+  assert.equal(uniqueRepo.displayName, 'standalone_tool');
   const secondScanColors = ctx.repos.map((repo) => repo.rootColor);
   await ctx.discoverRepos([workspace]);
   assert.deepEqual(ctx.repos.map((repo) => repo.rootColor), secondScanColors);
