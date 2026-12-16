@@ -526,3 +526,26 @@ test('v1.1.5 the nested repository probe caches its result per folder', async (t
   assert.equal(path.resolve(cached.result), path.resolve(inner), 'the cached result is the inner repository');
   ctx.dispose();
 });
+
+test('v1.1.5 the scan depth is capped at the documented maximum', async (t) => {
+  resetSettings(t);
+  settings.scanSubfolders = 6;
+  const ctx = context();
+  assert.equal(ctx.scanDepth, 7, 'the deepest setting reaches one level below the configured maximum');
+  settings.scanSubfolders = 99;
+  assert.equal(ctx.scanDepth, 7, 'a value beyond the maximum is capped');
+  settings.scanSubfolders = 0;
+  assert.equal(ctx.scanDepth, 0, 'zero disables the scan below the workspace root');
+  ctx.dispose();
+});
+
+test('v1.1.5 a repository at the deepest level is discovered', async (t) => {
+  resetSettings(t);
+  settings.scanSubfolders = 6;
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v115-deepest-'));
+  const deepest = repository(path.join(workspace, 'a', 'b', 'c', 'd', 'e', 'f', 'deepest'));
+  const ctx = context();
+  await ctx.discoverRepos([workspace]);
+  assert.ok(roots(ctx).includes(path.resolve(deepest)), 'the deepest repository is discovered');
+  ctx.dispose();
+});
