@@ -120,6 +120,7 @@ test('v1.1.4 scanNestedRepos false retains repositories but does not descend int
 test('v1.1.4 repository scanning has a directory budget and reports truncation', async (t) => {
   resetSettings(t);
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v114-budget-'));
+  t.after(() => { fs.rmSync(workspace, { recursive: true, force: true }); });
   for (let index = 0; index < 450; index += 1) {
     const branch = path.join(workspace, `branch-${index}`);
     for (let child = 0; child < 50; child += 1) fs.mkdirSync(path.join(branch, `child-${child}`), { recursive: true });
@@ -139,6 +140,28 @@ test('v1.1.4 repository scanning has a directory budget and reports truncation',
     assert.ok(logs.some((line) => line.includes('Repository scan stopped') && line.includes('3000ms')), 'budget truncation must be logged');
   } finally {
     Date.now = now;
+    ctx.dispose();
+  }
+});
+
+test('v1.1.4 adaptive scan has a budget and reports truncation', async (t) => {
+  resetSettings(t);
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v114-adaptive-budget-'));
+  t.after(() => { fs.rmSync(workspace, { recursive: true, force: true }); });
+  for (let index = 0; index < 90; index += 1) {
+    const branch = path.join(workspace, `branch-${index}`);
+    for (let child = 0; child < 50; child += 1) fs.mkdirSync(path.join(branch, `child-${child}`), { recursive: true });
+  }
+  logs.length = 0;
+  const ctx = context();
+  try {
+    const started = performance.now();
+    await ctx.scanReposAround(workspace, null);
+    const elapsed = performance.now() - started;
+    assert.ok(elapsed < 30000, `the adaptive scan did not finish within its budget: ${elapsed}ms`);
+    assert.ok(logs.some((line) => line.includes('Adaptive repository scan stopped')), 'the adaptive scan must report that it stopped');
+    assert.equal(logs.filter((line) => line.includes('Adaptive repository scan stopped')).length, 1, 'the truncation is reported once');
+  } finally {
     ctx.dispose();
   }
 });
@@ -234,4 +257,99 @@ test('v1.1.4 adaptive scan honours the nested repository switch', async (t) => {
   await open.scanReposAround(outer, undefined);
   assert.deepEqual(roots(open), [path.resolve(outer), path.resolve(inner)].sort(), 'the adaptive scan discovers the nested repository when nested scanning is on');
   open.dispose();
+});
+
+test('v1.1.4 does not list the same repository twice on a case insensitive file system', async (t) => {
+  resetSettings(t);
+  const util = require('../src/util');
+  const contextPath = require.resolve('../src/context');
+  const originalNormalize = util.normalizePathForComparison;
+  const savedContext = require.cache[contextPath];
+  util.normalizePathForComparison = (input) => {
+    const value = originalNormalize(input);
+    return value ? value.replace(/\//g, '\\').toLowerCase() : value;
+  };
+  delete require.cache[contextPath];
+  const { GitContext: WinContext } = require('../src/context');
+  t.after(() => {
+    util.normalizePathForComparison = originalNormalize;
+    if (savedContext) require.cache[contextPath] = savedContext;
+    else delete require.cache[contextPath];
+  });
+
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v114-win32-'));
+  const repoRoot = repository(path.join(workspace, 'group', 'repo'));
+  const ctx = new WinContext({ workspaceState: { get: (_key, fallback) => fallback }, getConfig: (key, fallback) => Object.hasOwn(settings, key) ? settings[key] : fallback });
+  await ctx.discoverRepos([workspace]);
+  assert.equal(ctx.repos.length, 1);
+  ctx.registerRepo(repoRoot);
+  await ctx.discoverRepos([workspace]);
+  assert.equal(ctx.repos.length, 1, 'a dynamically registered repository must not be listed twice');
+  assert.equal(new Set(roots(ctx)).size, ctx.repos.length);
+  ctx.dispose();
+});
+
+test('v1.1.4 opening a file does not wait for the on-demand scan', { timeout: 10000 }, async (t) => {
+  resetSettings(t);
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v114-openfile-'));
+  const deep = repository(path.join(workspace, 'one', 'two', 'three', 'four', 'five'));
+  const ctx = context();
+  await ctx.discoverRepos([workspace]);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const originalScan = ctx.scanReposAround.bind(ctx);
+  ctx.scanReposAround = async (...args) => { await gate; return originalScan(...args); };
+  const repo = await ctx.ensureRepoForFile(path.join(deep, 'file.txt'));
+  assert.equal(path.resolve(repo.root), path.resolve(deep));
+  release();
+  await ctx.waitForAdaptiveScans();
+  ctx.dispose();
+});
+
+test('v1.1.4 does not resolve every scanned directory on the file system', async (t) => {
+  resetSettings(t);
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v114-realpath-'));
+  for (let index = 0; index < 40; index += 1) {
+    fs.mkdirSync(path.join(workspace, `plain-${index}`, 'nested'), { recursive: true });
+  }
+  repository(path.join(workspace, 'plain-0', 'repo'));
+  const originalRealpath = fs.realpathSync;
+  const originalNative = fs.realpathSync.native;
+  let calls = 0;
+  const counted = (...args) => { calls += 1; return originalRealpath(...args); };
+  fs.realpathSync = counted;
+  fs.realpathSync.native = counted;
+  t.after(() => { fs.realpathSync = originalRealpath; fs.realpathSync.native = originalNative; });
+  const ctx = context();
+  await ctx.discoverRepos([workspace]);
+  assert.ok(calls < 20, `the scan resolved ${calls} paths, it must not resolve every directory`);
+  ctx.dispose();
+});
+
+test('v1.1.4 root colors follow the repository path and not its name', () => {
+  const alpha = { name: 'alpha', root: '/w/group/service' };
+  const beta = { name: 'beta', root: '/w/group/service' };
+  updateRepoPresentation([alpha], ['/w']);
+  updateRepoPresentation([beta], ['/w']);
+  assert.equal(alpha.rootColor, beta.rootColor, 'the same root path always gets the same color');
+});
+
+test('v1.1.4 dynamically registered repositories get a display name and a root color', async (t) => {
+  resetSettings(t);
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v114-dynamic-'));
+  const repoRoot = repository(path.join(workspace, 'group', 'service'));
+  const ctx = context();
+  const repo = ctx.registerRepo(repoRoot);
+  assert.equal(repo.displayName, 'service');
+  assert.ok(repo.rootColor, 'a dynamically registered repository gets a root color');
+  ctx.dispose();
+});
+
+test('v1.1.4 root colors do not reuse the graph lane colors', () => {
+  const source = fs.readFileSync(require.resolve('../src/ui/logPanel'), 'utf8');
+  const match = source.match(/const LANE_COLORS = \[([^\]]+)\]/);
+  assert.ok(match, 'the graph lane palette is defined');
+  const laneColors = match[1].split(',').map((value) => value.trim().replace(/^['"]|['"]$/g, ''));
+  const overlap = ROOT_COLORS.filter((color) => laneColors.includes(color));
+  assert.deepEqual(overlap, [], 'the root palette must not reuse the graph lane colors');
 });

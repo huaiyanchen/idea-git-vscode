@@ -7,6 +7,9 @@
 - Discover repositories at deeper workspace levels by default, raise both depth caps to 6, and optionally descend into repository directories with `ideaGit.scanNestedRepos`.
 - Make the scan depth configurable from the settings UI again: the setting schema and the runtime clamp both used to stop at 3, so a deeper workspace could only be scanned by hand-editing `settings.json`.
 - Bound initial and on-demand scans to 20000 directories or 3 seconds and report truncation in the output channel. Adaptive scans register repositories for Branches and Commit views without rescanning the whole workspace.
+- Keep the scan cheap: the workspace walk no longer resolves every directory on the file system, it only resolves a path once a repository is found, which roughly halves the time spent on a slow drive.
+- Run the on-demand scan in the background: opening a file no longer waits for the deeper scan, the repositories it finds appear in the lists right after, and a truncated scan is reported once instead of once per directory.
+- Never list the same repository twice: discovered and dynamically registered repositories are compared with the same normalized keys on every platform, so a repository is no longer added a second time on a case-insensitive file system.
 - Keep the innermost repository as the owner of nested files. Disambiguate duplicate repository names with progressively longer paths and give roots stable, distinct colors in Log and Commit views.
 - Preserve distinct names across workspace folders and allocate extra colors without blocking when more than sixteen repositories share a basename.
 

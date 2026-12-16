@@ -21,6 +21,9 @@ const MAX_SCAN_DEPTH = 6;
 const DEFAULT_SCAN_DEPTH = 3;
 const MAX_SCAN_DIRECTORIES = 20000;
 const SCAN_TIME_LIMIT_MS = 3000;
+const MAX_ADAPTIVE_SCAN_DIRECTORIES = 4000;
+const ADAPTIVE_SCAN_TIME_LIMIT_MS = 3000;
+const ADAPTIVE_SCAN_CHUNK = 10;
 const DEFAULT_REFRESH_CONCURRENCY = 4;
 const MAX_MISSING_PROBES = 64;
 const MISSING_PROBE_TTL_MS = 5000;
@@ -75,6 +78,12 @@ class GitContext extends EventEmitter {
     return depth > 0 ? depth + 1 : depth;
   }
 
+  /** Cheap key used to deduplicate scanned directories without touching the file system. */
+  _scanKey(dir) {
+    const resolved = path.resolve(dir);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  }
+
   async discoverRepos(workspaceFolders = []) {
     this._workspaceFolders = workspaceFolders.map((folder) => typeof folder === 'string' ? folder : folder.uri.fsPath);
     const depthLimit = this.scanDepth;
@@ -86,28 +95,27 @@ class GitContext extends EventEmitter {
     const scan = (dir, depth) => {
       if (foundRoots.length >= this.maxRepos) return false;
       const lexicalDir = path.resolve(dir);
-      let resolved = lexicalDir;
-      try {
-        const realpath = fs.realpathSync.native || fs.realpathSync;
-        resolved = realpath(lexicalDir);
-      } catch {}
-      if (visited.has(resolved) || seen.has(resolved)) return true;
-      visited.add(resolved);
+      const scanKey = this._scanKey(lexicalDir);
+      if (visited.has(scanKey)) return true;
+      visited.add(scanKey);
       budget.visited += 1;
       if (budget.visited > MAX_SCAN_DIRECTORIES || Date.now() >= budget.deadline) {
         budget.exhausted = true;
         return false;
       }
-      const isRepo = Boolean(resolveGitDir(resolved));
+      const isRepo = Boolean(resolveGitDir(lexicalDir));
       if (isRepo) {
-        seen.add(resolved);
-        foundRoots.push(lexicalDir);
+        const repoKey = this.normalizeRoot(lexicalDir);
+        if (!seen.has(repoKey)) {
+          seen.add(repoKey);
+          foundRoots.push(lexicalDir);
+        }
       }
       if (isRepo && (this._getConfig('scanNestedRepos', true) === false || depth >= depthLimit)) return true;
       if (depth >= depthLimit) return true;
       let entries;
       try {
-        entries = fs.readdirSync(resolved, { withFileTypes: true });
+        entries = fs.readdirSync(lexicalDir, { withFileTypes: true });
       } catch {
         return true;
       }
@@ -233,9 +241,8 @@ class GitContext extends EventEmitter {
     } catch {
       directory = path.dirname(directory);
     }
-      const containing = this.repos.filter((repo) => isSameOrChildPath(repo.root, fsPath) && !isSameOrChildPath(repo.root, directory));
-    const best = containing.reduce((current, repo) => !current || repo.root.length > current.root.length ? repo : current, null);
-    await this.scanReposAround(directory, best?.root);
+    const known = this.repos.some((repo) => isSameOrChildPath(repo.root, fsPath));
+    if (!known) this._scheduleAdaptiveScan(directory, null);
     let bestAfterScan = null;
     for (const repo of this.repos) {
       if (isSameOrChildPath(repo.root, fsPath) && (!bestAfterScan || repo.root.length > bestAfterScan.root.length)) bestAfterScan = repo;
@@ -253,6 +260,7 @@ class GitContext extends EventEmitter {
       }
       const repo = this.registerRepo(root);
       this._clearMissingProbes(root);
+      this._scheduleSiblingScan(root);
       await repo.refresh();
       return repo;
     })().finally(() => this._ensurePromises.delete(key));
@@ -260,59 +268,99 @@ class GitContext extends EventEmitter {
     return promise;
   }
 
+  /** Look for sibling repositories next to a repository that was just discovered. */
+  _scheduleSiblingScan(repoRoot) {
+    const parent = path.dirname(path.resolve(repoRoot));
+    const insideWorkspace = this._workspaceFolders.some((folder) => isSameOrChildPath(folder, parent));
+    if (!insideWorkspace) return;
+    this._scheduleAdaptiveScan(parent, null);
+  }
+
+  /**
+   * Run the on-demand scan in the background so opening a file never waits for it.
+   * The repository list is refreshed through `reposChanged` once the scan is done.
+   */
+  _scheduleAdaptiveScan(directory, containingRoot) {
+    const key = this._scanKey(directory);
+    if (this._adaptiveScanPromises.has(key)) return this._adaptiveScanPromises.get(key);
+    let settle;
+    const deferred = new Promise((resolve) => { settle = resolve; });
+    this._adaptiveScanPromises.set(key, deferred);
+    setTimeout(() => {
+      this.scanReposAround(directory, containingRoot)
+        .catch((err) => {
+          logConsole(`Adaptive repository scan failed under ${directory}: ${err && err.message ? err.message : err}`);
+        })
+        .finally(() => settle());
+    }, 0);
+    return deferred;
+  }
+
+  /** Wait until the scheduled on-demand scans are finished (used by the tests). */
+  async waitForAdaptiveScans() {
+    for (let round = 0; round < 5; round += 1) {
+      const pending = Array.from(this._adaptiveScanPromises.values());
+      if (!pending.length) return;
+      await Promise.all(pending.map((promise) => Promise.resolve(promise).catch(() => {})));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+  }
+
   async scanReposAround(directory, containingRoot) {
     const root = path.resolve(directory);
     if (containingRoot && this.normalizeRoot(containingRoot) === this.normalizeRoot(root)) return;
-    const key = this.normalizeRoot(root);
-    if (this._adaptiveScanPromises.has(key)) return this._adaptiveScanPromises.get(key);
-    const promise = (async () => {
-      const seen = new Set(this.repos.map((repo) => this.normalizeRoot(repo.root)));
-      const discovered = [];
-      const scanned = new Set();
-      const budget = { visited: 0, deadline: Date.now() + SCAN_TIME_LIMIT_MS };
-      const scan = (dir, depth) => {
-        if (this.repos.length + discovered.length >= this.maxRepos) return;
+    const containingKey = containingRoot ? this.normalizeRoot(containingRoot) : null;
+    const seen = new Set(this.repos.map((repo) => this.normalizeRoot(repo.root)));
+    const discovered = [];
+    const scanned = new Set();
+    const budget = { visited: 0, deadline: Date.now() + ADAPTIVE_SCAN_TIME_LIMIT_MS, exhausted: false };
+    const stack = [{ dir: root, depth: 0 }];
+    while (stack.length) {
+      const batch = stack.splice(0, ADAPTIVE_SCAN_CHUNK);
+      for (const { dir, depth } of batch) {
+        if (this.repos.length + discovered.length >= this.maxRepos) { stack.length = 0; break; }
         const lexicalDir = path.resolve(dir);
-        let resolved = lexicalDir;
-        try {
-          const realpath = fs.realpathSync.native || fs.realpathSync;
-          resolved = realpath(lexicalDir);
-        } catch {}
-        if (scanned.has(resolved)) return;
-        scanned.add(resolved);
-        if (seen.has(resolved)) {
-          if (!containingRoot || this.normalizeRoot(containingRoot) !== resolved) return;
-        } else if (depth > 0 && this._adaptiveScanPromises.has(resolved) && resolved !== key) return;
+        const scanKey = this._scanKey(lexicalDir);
+        if (scanned.has(scanKey)) continue;
+        scanned.add(scanKey);
+        const repoKey = this.normalizeRoot(lexicalDir);
+        if (seen.has(repoKey) && repoKey !== containingKey) continue;
         budget.visited += 1;
-        if (budget.visited > MAX_SCAN_DIRECTORIES || Date.now() >= budget.deadline) {
-          logConsole(`Adaptive repository scan stopped after visiting ${budget.visited} directories or ${SCAN_TIME_LIMIT_MS}ms under ${root}.`);
-          return;
+        if (budget.visited > MAX_ADAPTIVE_SCAN_DIRECTORIES || Date.now() >= budget.deadline) {
+          budget.exhausted = true;
+          stack.length = 0;
+          break;
         }
-        if (resolveGitDir(resolved)) {
-          seen.add(resolved);
-          discovered.push(lexicalDir);
-        if (this._getConfig('scanNestedRepos', true) === false) return;
+        if (resolveGitDir(lexicalDir)) {
+          if (!seen.has(repoKey)) {
+            seen.add(repoKey);
+            discovered.push(lexicalDir);
+          }
+          if (this._getConfig('scanNestedRepos', true) === false) continue;
         }
-        if (depth >= MAX_SCAN_DEPTH) return;
+        if (depth >= MAX_SCAN_DEPTH) continue;
         let entries;
         try {
-          entries = fs.readdirSync(resolved, { withFileTypes: true });
+          entries = fs.readdirSync(lexicalDir, { withFileTypes: true });
         } catch {
-          return;
+          continue;
         }
         for (const entry of entries) {
-          if (entry.isDirectory() && !SKIP_DIRS.has(entry.name) && !entry.name.startsWith('.')) scan(path.join(lexicalDir, entry.name), depth + 1);
+          if (entry.isDirectory() && !SKIP_DIRS.has(entry.name) && !entry.name.startsWith('.')) {
+            stack.push({ dir: path.join(lexicalDir, entry.name), depth: depth + 1 });
+          }
         }
-      };
-      scan(root, 0);
-      const added = [];
-      for (const repoRoot of discovered) {
-        if (!this.repos.some((repo) => this.normalizeRoot(repo.root) === this.normalizeRoot(repoRoot))) added.push(this.registerRepo(repoRoot));
       }
-      if (added.length) await Promise.all(added.map((repo) => repo.refresh().catch(() => {})));
-    })();
-    this._adaptiveScanPromises.set(key, promise);
-    return promise;
+      if (stack.length) await new Promise((resolve) => setImmediate(resolve));
+    }
+    if (budget.exhausted) {
+      logConsole(`Adaptive repository scan stopped after visiting ${budget.visited} directories or ${ADAPTIVE_SCAN_TIME_LIMIT_MS}ms under ${root}; open a deeper folder or raise ideaGit.scanSubfolders to discover more repositories.`);
+    }
+    const added = [];
+    for (const repoRoot of discovered) {
+      if (!this.repos.some((repo) => this.normalizeRoot(repo.root) === this.normalizeRoot(repoRoot))) added.push(this.registerRepo(repoRoot));
+    }
+    if (added.length) await Promise.all(added.map((repo) => repo.refresh().catch(() => {})));
   }
 
   _recordMissingProbe(directory) {
