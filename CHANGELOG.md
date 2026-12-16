@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.6
+
+### Behaviour change
+
+- "Commit File…" is exclusive, like IDEA: choosing one file from the context menu now commits that file only and clears the other checked files. Before this release the other checked files stayed in the list and were committed together. Callers that want the previous behaviour can ask for it explicitly.
+
 ## 1.1.5
 
 ### Fixes
