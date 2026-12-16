@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.7
+
+### Fixes
+
+- List tags newest first everywhere they are shown: the Branches tree, the Git Log branch list, and the tag quick picks for delete and checkout. Numeric segments now compare as numbers (`v1.10` sits above `v1.9`, and `v20261214` sits above `v20261207` instead of shuffling the whole list alphabetically), and tags that are not version-shaped sort after the version-shaped ones so the release tags stay on top.
+
 ## 1.1.6
 
 ### Behaviour change

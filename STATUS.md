@@ -141,3 +141,8 @@
 
 1. **扩展自动化测试覆盖**：目前已有清单冒烟与解析器/缓存单元测试（11 项），后续可补充真实临时仓库的 `git` 写操作测试（`actions.js`）以及 Commit / Log 面板假 DOM 交互测试。
 2. **历史归档资料**：早期未随 VSIX 打包的参考截图与过程笔记（`docs/idea-vcs-features.md`、`docs/reference/`、`research/screenshots/`、`SESSION.md`）按需补录即可，不影响开发与发布。
+
+
+## 最新增量（v1.1.7）
+
+- 标签不再按字母序排列：Branches 树、Git Log 分支列表、删除/签出标签快捷列表统一改为"最新在前"（数字段按数值比较，非版本形态标签排在版本标签之后）。在真实仓库列表（`D:\finedev\product`，含 `v20261214` → `v20260317` 及 `v1.0.0-...` 混合形态的 90+ 个标签）上实测顺序正确。`npm test` 196/196、`npm run build`、`npm run package` 通过。

@@ -1,4 +1,4 @@
-# IDEA Git Workbench for VS Code (v1.1.6)
+# IDEA Git Workbench for VS Code (v1.1.7)
 
 在 VS Code / Cursor / Qoder 中完整复刻 **IntelliJ IDEA 的 Git 工具窗、工作流与快捷键习惯**。全部命令直连系统 `git` CLI，零外部运行时依赖，不与内置 Git 扩展抢占 SCM 视图。
 
@@ -6,10 +6,10 @@
 
 ### 直接安装 VSIX
 
-在 VS Code 中按 `Ctrl+Shift+P` → `Extensions: Install from VSIX…`，选择 `idea-git-workbench-1.1.6.vsix`，或命令行安装：
+在 VS Code 中按 `Ctrl+Shift+P` → `Extensions: Install from VSIX…`，选择 `idea-git-workbench-1.1.7.vsix`，或命令行安装：
 
 ```bash
-code --install-extension idea-git-workbench-1.1.6.vsix
+code --install-extension idea-git-workbench-1.1.7.vsix
 ```
 
 ### 本地开发与测试
@@ -17,7 +17,7 @@ code --install-extension idea-git-workbench-1.1.6.vsix
 ```bash
 npm run build      # 复制 src/ → out/
 npm test           # 运行全部 5 层自动化测试（解析器 / 真实 git / Commit 假 DOM / Log 假 DOM / activate 冒烟）
-npm run package    # 打包 dist/idea-git-workbench-1.1.6.vsix
+npm run package    # 打包 dist/idea-git-workbench-1.1.7.vsix
 npm run make-sample # 生成 sample/ 样例仓库用于 F5 调试
 ```
 
@@ -57,6 +57,10 @@ npm run make-sample # 生成 sample/ 样例仓库用于 F5 调试
 - 新发现仓库时会顺带扫它的父目录，同级仓库（如与 `sellstd_service` 平级的 `sellstd_webapp`）也会一并进入仓库列表。
 - 嵌套仓库仍然遵循「最内层优先」：文件属于扫描深度之下的内层仓库时，会归到内层仓库而不是外层仓库（用纯文件系统的轻量探测，不阻塞打开文件；探测结果按目录缓存，同目录再开文件不重复探测）。
 - 文件归属保持最内层仓库优先。同名仓库用逐级加长的路径消歧，跨工作区以绝对路径兜底；Log 与 Commit 增加独立 root 调色板的色条/色点，并显示完整路径。
+
+## v1.1.7 标签按最新在前排序
+
+- Branches 树、Git Log 的分支列表、以及删除/签出标签的快捷列表，标签现在按"最新在前"排列：数字段按数值比较（`v1.10` 在 `v1.9` 之上，`v20261214` 在 `v20261207` 之上），非版本形态的标签排在版本标签之后，发布标签始终在最上面。
 
 ## v1.1.6 右键单文件独占提交与扫描提速
 

@@ -1,6 +1,7 @@
 'use strict';
 
 const vscode = require('vscode');
+const { tagVersionCompare } = require('../ui/logModel');
 
 class BranchesTreeProvider {
   constructor(ctx) {
@@ -54,7 +55,10 @@ class BranchesTreeProvider {
       return refs.remote.map((b) => this._branchItem(repo, b));
     }
     if (element.kind === 'tags') {
-      return refs.tags.map((t) => this._tagItem(repo, t));
+      return refs.tags
+        .slice()
+        .sort((a, b) => tagVersionCompare(a.name, b.name))
+        .map((t) => this._tagItem(repo, t));
     }
     if (element.kind === 'worktrees') {
       const wts = await repo.getWorktrees();

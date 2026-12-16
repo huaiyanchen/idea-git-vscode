@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs');
+const { tagVersionCompare } = require('./ui/logModel');
 const path = require('path');
 const vscode = require('vscode');
 const actions = require('./git/actions');
@@ -1072,13 +1073,19 @@ function registerAllCommands(extCtx, services) {
   reg('ideaGit.tagDelete', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
-    const name = arg?.branch?.name || (await vscode.window.showQuickPick(repo.state.refs.tags.map((t) => t.name), { placeHolder: '选择要删除的标签' }));
+    const name = arg?.branch?.name || (await vscode.window.showQuickPick(repo.state.refs.tags
+          .slice()
+          .sort((a, b) => tagVersionCompare(a.name, b.name))
+          .map((t) => t.name), { placeHolder: '选择要删除的标签' }));
     if (name) await actions.deleteTag(repo, name);
   });
   reg('ideaGit.tagCheckout', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
-    const name = arg?.branch?.name || (await vscode.window.showQuickPick(repo.state.refs.tags.map((t) => t.name), { placeHolder: '选择要检出的标签' }));
+    const name = arg?.branch?.name || (await vscode.window.showQuickPick(repo.state.refs.tags
+          .slice()
+          .sort((a, b) => tagVersionCompare(a.name, b.name))
+          .map((t) => t.name), { placeHolder: '选择要检出的标签' }));
     if (name) await doSmartCheckout(repo, name, false);
   });
 

@@ -49,6 +49,17 @@ test('multi repo refs include repository suffix data, remotes and favorite order
   assert.ok(groups.flatMap(x => x.items).every(x => x.repoName));
 });
 
+test('tags are listed newest first (numeric-aware), not alphabetically', () => {
+  const repo = { root: '/r', name: 'repo', state: { branch: 'main', refs: {
+    local: [], remote: [],
+    tags: [{ name: 'v1.9' }, { name: 'v1.10' }, { name: 'v1.1.6' }, { name: 'v1.1.5' }, { name: 'v1.2.0' }, { name: 'beta' }],
+  } } };
+  const groups = aggregateRefs([repo], () => false);
+  const tagGroup = groups.find((g) => g.kind === 'tag');
+  const names = tagGroup.items.map((x) => x.name);
+  assert.deepEqual(names, ['v1.10', 'v1.9', 'v1.2.0', 'v1.1.6', 'v1.1.5', 'beta']);
+});
+
 test('changed files directory tree and graph parents are pure models', () => {
   const tree = buildDirectoryTree([{ path: 'src/a/x.js' }, { path: 'src/b/y.js' }, { path: 'README.md' }]);
   assert.equal(tree.children[0].label, 'src'); assert.equal(tree.files[0].path, 'README.md');

@@ -22,6 +22,37 @@ function smartDate(value, now = new Date(), locale = null) {
   return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${time}`;
 }
 
+
+/** Numeric score of a tag's version shape, or null when the tag is not version-shaped. */
+function versionScore(name) {
+  const parts = String(name || '').replace(/^v/i, '').split(/[.-]/);
+  if (!parts.length || parts.some((p) => !/^\d+$/.test(p))) return null;
+  return parts.map(Number);
+}
+
+/**
+ * Sort tags newest first. Numeric segments compare as numbers (v1.10 > v1.9,
+ * unlike plain text where "1.10" sorts before "1.9"), and tags that are not
+ * version-shaped (stable, beta, release-2024-12) sort after version-shaped ones
+ * so release tags stay at the top of the list.
+ */
+function tagVersionCompare(a, b) {
+  const sa = versionScore(a);
+  const sb = versionScore(b);
+  if (sa && sb) {
+    const len = Math.max(sa.length, sb.length);
+    for (let i = 0; i < len; i += 1) {
+      const x = sa[i] || 0;
+      const y = sb[i] || 0;
+      if (x !== y) return y - x;
+    }
+    return 0;
+  }
+  if (sa) return -1;
+  if (sb) return 1;
+  return String(b || '').localeCompare(String(a || ''));
+}
+
 function aggregateRefs(repos, isFavorite) {
   const groups = [{ title: 'HEAD', kind: 'scope', items: [] }];
   const favorites = [];
@@ -68,7 +99,7 @@ function aggregateRefs(repos, isFavorite) {
   groups.push({ title: 'Favorites', kind: 'favorite', items: favorites.sort(byName) });
   groups.push({ title: 'Local', kind: 'local', items: local.filter((x) => x.kind !== 'head').sort(byName) });
   for (const [name, items] of remotes) groups.push({ title: `Remote / ${name}`, kind: 'remote', items: items.sort(byName) });
-  groups.push({ title: 'Tags', kind: 'tag', items: tags.sort(byName) });
+  groups.push({ title: 'Tags', kind: 'tag', items: tags.sort((a, b) => tagVersionCompare(a.name, b.name) || byName(a, b)) });
   return groups;
 }
 
@@ -133,4 +164,4 @@ function computeGraph(commits) {
   });
 }
 
-module.exports = { tabKey, smartDate, aggregateRefs, buildDirectoryTree, computeGraph };
+module.exports = { tabKey, smartDate, tagVersionCompare, aggregateRefs, buildDirectoryTree, computeGraph };
