@@ -6,12 +6,16 @@
 
 - "Commit File…" is exclusive, like IDEA: choosing one file from the context menu now commits that file only and clears the other checked files. Before this release the other checked files stayed in the list and were committed together. Callers that want the previous behaviour can ask for it explicitly.
 
+### Fixes
+
+- Resolve a path on the file system only for the folders that turn out to be repositories: the on-demand scan no longer resolves every directory it walks, which makes the scan about two and a half times faster on a slow drive and keeps it away from its time budget while the machine is busy.
+
 ## 1.1.5
 
 ### Fixes
 
 - Never list the same repository twice: the discovered and the dynamically registered repositories are compared with the same normalized keys, so a repository is no longer added a second time on a case-insensitive file system.
-- Keep opening a file responsive: the on-demand scan runs in the background in small chunks and reports a truncated scan once instead of once per directory. A path is now only resolved on the file system for the folders that turn out to be repositories, which makes the scan about two and a half times faster on a slow drive.
+- Keep opening a file responsive: the on-demand scan runs in the background in small chunks, no longer resolves every directory on the file system (which roughly halves the scan time on a slow drive), and reports a truncated scan once instead of once per directory.
 - Look for sibling repositories next to a repository that was just discovered, so the repositories that sit next to each other in the same folder are listed as well.
 - Keep the innermost repository as the owner of nested files: a file that belongs to a repository nested below the scan depth is no longer attributed to the repository above it. The lookup only touches the file system, and its result is remembered per folder so opening another file in the same folder costs nothing.
 
