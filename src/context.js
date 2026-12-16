@@ -25,6 +25,8 @@ const MAX_ADAPTIVE_SCAN_DIRECTORIES = 4000;
 const ADAPTIVE_SCAN_TIME_LIMIT_MS = 3000;
 const ADAPTIVE_SCAN_CHUNK = 10;
 const MAX_NESTED_PROBE_DEPTH = 64;
+const MAX_NESTED_PROBE_CACHE = 256;
+const NESTED_PROBE_TTL_MS = 30000;
 const DEFAULT_REFRESH_CONCURRENCY = 4;
 const MAX_MISSING_PROBES = 64;
 const MISSING_PROBE_TTL_MS = 5000;
@@ -42,6 +44,7 @@ class GitContext extends EventEmitter {
     this._workspaceFolders = [];
     this._ensurePromises = new Map();
     this._adaptiveScanPromises = new Map();
+    this._nestedProbeCache = new Map();
     this._missingDirectoryProbes = new Map();
     this._changelists = this._loadState('ideaGit.changelists', {
       activeId: DEFAULT_CL_ID,
@@ -298,21 +301,54 @@ class GitContext extends EventEmitter {
    */
   _findNestedRepoRoot(fsPath, knownRoot) {
     const boundary = this.normalizeRoot(knownRoot);
+    const startKey = this.normalizeRoot(path.resolve(fsPath));
+    // The probe only looks for a repository nested inside the known one, so it
+    // must not walk past the known repository.
+    if (!isSameOrChildPath(knownRoot, path.resolve(fsPath))) return null;
+    const cached = this._nestedProbeCache.get(startKey);
+    if (cached && cached.boundary === boundary && Date.now() - cached.at < NESTED_PROBE_TTL_MS) {
+      return this._isUnregisteredRepoRoot(cached.result);
+    }
     const homeDir = path.resolve(os.homedir());
     let current = path.resolve(fsPath);
+    let result = null;
     for (let level = 0; level <= MAX_NESTED_PROBE_DEPTH; level += 1) {
       const key = this.normalizeRoot(current);
-      if (key === boundary) return null;
-      if (current === homeDir) return null;
+      if (key === boundary) break;
+      if (current === homeDir) break;
       if (resolveGitDir(current)) {
-        const registered = this.repos.some((repo) => this.normalizeRoot(repo.root) === key);
-        return registered ? null : current;
+        // A repository that is already known stops the walk: the probe only
+        // reports a repository that is nested inside the known one.
+        result = this._isRegisteredRepoRoot(current) ? null : current;
+        break;
       }
       const parent = path.dirname(current);
-      if (parent === current) return null;
+      if (parent === current) break;
       current = parent;
     }
-    return null;
+    this._rememberNestedProbe(startKey, boundary, result);
+    return this._isUnregisteredRepoRoot(result);
+  }
+
+  /** A probe result only counts while the repository it found is still unknown. */
+  _isUnregisteredRepoRoot(root) {
+    if (!root) return null;
+    return this._isRegisteredRepoRoot(root) ? null : root;
+  }
+
+  /** True when the path is one of the repositories we already know. */
+  _isRegisteredRepoRoot(root) {
+    const key = this.normalizeRoot(root);
+    return this.repos.some((repo) => this.normalizeRoot(repo.root) === key);
+  }
+
+  /** Remember a probe result so the next file in the same folder is cheap. */
+  _rememberNestedProbe(startKey, boundary, result) {
+    if (this._nestedProbeCache.size >= MAX_NESTED_PROBE_CACHE) {
+      const oldest = this._nestedProbeCache.keys().next().value;
+      this._nestedProbeCache.delete(oldest);
+    }
+    this._nestedProbeCache.set(startKey, { boundary, result, at: Date.now() });
   }
 
   /**

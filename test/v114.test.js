@@ -457,3 +457,72 @@ test('v1.1.5 the on-demand scan yields to the event loop between chunks', async 
   assert.ok(ticks > 5, `the scan did not yield to the event loop between chunks (ticks=${ticks})`);
   ctx.dispose();
 });
+
+test('v1.1.5 the nested repository probe does not register a known repository again', async (t) => {
+  resetSettings(t);
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v115-probe-known-'));
+  const outer = repository(path.join(workspace, 'outer'));
+  const ctx = context();
+  await ctx.discoverRepos([workspace]);
+  assert.deepEqual(roots(ctx), [path.resolve(outer)]);
+  const probe = ctx._findNestedRepoRoot(path.join(outer, 'src'), outer);
+  assert.equal(probe, null, 'a known repository is never probed as a new nested repository');
+  ctx.dispose();
+});
+
+test('v1.1.5 the nested repository probe does not leave the known repository', async (t) => {
+  resetSettings(t);
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v115-probe-boundary-'));
+  const outer = repository(path.join(workspace, 'outer'));
+  const sibling = repository(path.join(workspace, 'sibling'));
+  const ctx = context();
+  await ctx.discoverRepos([workspace]);
+  const probe = ctx._findNestedRepoRoot(path.join(sibling, 'src'), outer);
+  assert.equal(probe, null, 'the probe never walks past the known repository');
+  ctx.dispose();
+});
+
+test('v1.1.5 the nested repository probe stops at a known repository', async (t) => {
+  resetSettings(t);
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v115-probe-stop-'));
+  const outer = repository(path.join(workspace, 'outer'));
+  const sibling = repository(path.join(workspace, 'sibling'));
+  const ctx = context();
+  await ctx.discoverRepos([workspace]);
+  assert.ok(roots(ctx).includes(path.resolve(sibling)), 'the sibling repository is known');
+  const probe = ctx._findNestedRepoRoot(path.join(sibling, 'src'), outer);
+  assert.equal(probe, null, 'the probe stops at the known sibling instead of reporting it');
+  ctx.dispose();
+});
+
+test('v1.1.5 the nested repository probe never reports a repository outside the known one', async (t) => {
+  resetSettings(t);
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v115-probe-outside-'));
+  const outer = repository(path.join(workspace, 'outer'));
+  const sibling = repository(path.join(workspace, 'sibling'));
+  const ctx = context();
+  ctx.repos = [{ root: outer, dispose() {} }];
+  const probe = ctx._findNestedRepoRoot(path.join(sibling, 'src'), outer);
+  assert.equal(probe, null, 'a repository next to the known one is not reported as nested');
+  ctx.dispose();
+});
+
+test('v1.1.5 the nested repository probe caches its result per folder', async (t) => {
+  resetSettings(t);
+  settings.scanSubfolders = 1;
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v115-probe-cache-'));
+  const outer = repository(path.join(workspace, 'outer'));
+  const inner = repository(path.join(outer, 'modules', 'inner'));
+  const ctx = context();
+  await ctx.discoverRepos([workspace]);
+  assert.deepEqual(roots(ctx), [path.resolve(outer)], 'the inner repository is not discovered by the scan');
+  const directory = path.join(inner, 'src');
+  const first = ctx._findNestedRepoRoot(directory, outer);
+  const second = ctx._findNestedRepoRoot(directory, outer);
+  assert.equal(path.resolve(first), path.resolve(inner), 'the inner repository is found');
+  assert.equal(path.resolve(second), path.resolve(inner), 'the cached answer is the same');
+  const cached = ctx._nestedProbeCache.get(ctx.normalizeRoot(directory));
+  assert.ok(cached, 'the probe result is cached for the folder');
+  assert.equal(path.resolve(cached.result), path.resolve(inner), 'the cached result is the inner repository');
+  ctx.dispose();
+});
