@@ -1542,7 +1542,8 @@
     "compile": "node scripts/build.js",
     "vscode:prepublish": "node scripts/build.js",
     "test": "node scripts/build.js && node --test test/*.test.js",
+    "test:no-symlinks": "node scripts/build.js && node --require ./scripts/no-symlinks.js --test test/*.test.js",
     "make-sample": "node scripts/make-sample.js",
-    "package": "mkdir -p dist && npx --yes @vscode/vsce package --out dist/"
+    "package": "node scripts/make-dist.js && npx --yes @vscode/vsce package --out dist/"
   }
 }

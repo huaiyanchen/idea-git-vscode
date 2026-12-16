@@ -846,7 +846,7 @@ class CommitPanelProvider {
     webviewView.webview.html = this._renderHtml(getNonce());
     webviewView.webview.onDidReceiveMessage((msg) => this._handleMessage(msg));
     this.refresh(true);
-    if (this._pendingFocusFiles) { const files=this._pendingFocusFiles;this._pendingFocusFiles=null;this.focusFilesForCommit(files); }
+    if (this._pendingFocusFiles) { const files=this._pendingFocusFiles;const options=this._pendingFocusOptions||{};this._pendingFocusFiles=null;this._pendingFocusOptions=null;this.focusFilesForCommit(files, options); }
   }
 
   focusCommitBox(prefillMessage) {
@@ -860,7 +860,7 @@ class CommitPanelProvider {
   }
 
   async focusFilesForCommit(files, options = {}) {
-    if (!this._view) { this._pendingFocusFiles = files; return; }
+    if (!this._view) { this._pendingFocusFiles = files; this._pendingFocusOptions = options; return; }
     // Re-read the git state so files that just entered version control are part
     // of the model; the model alone would still use the cached repository state.
     if (typeof this.ctx.refreshAll === 'function') {

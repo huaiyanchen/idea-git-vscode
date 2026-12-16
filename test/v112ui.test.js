@@ -512,6 +512,8 @@ test('the package nls files ship with the same keys (packaging)', () => {
   const en = require('../package.nls.json');
   const zh = require('../package.nls.zh-cn.json');
   assert.deepEqual(Object.keys(en).sort(), Object.keys(zh).sort(), 'both nls files expose the same keys');
+  // The count is pinned so that a key dropped from both files is caught.
+  assert.equal(Object.keys(en).length, 168, 'the nls files carry the expected number of keys');
   for (const key of Object.keys(en)) {
     assert.ok(en[key], `en.${key} is filled`);
     assert.ok(zh[key], `zh.${key} is filled`);
@@ -520,6 +522,20 @@ test('the package nls files ship with the same keys (packaging)', () => {
 
 test('the package script creates the output folder before packing (packaging)', () => {
   const scripts = require('../package.json').scripts;
-  assert.ok(scripts.package.includes('mkdir -p dist'), 'the output folder is created');
+  assert.ok(scripts.package.includes('scripts/make-dist.js'), 'the output folder is created');
   assert.ok(scripts.package.includes('--out dist/'), 'the package lands in the output folder');
+});
+
+test('the output folder is created on any host and clears a stale file (packaging)', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { execFileSync } = require('child_process');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-make-dist-'));
+  const target = path.join(root, 'dist');
+  // A previous run of the old script could leave a file named "dist" behind.
+  fs.writeFileSync(target, 'stale');
+  execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'make-dist.js'), target]);
+  assert.ok(fs.statSync(target).isDirectory(), 'the stale file is replaced by the output folder');
+  assert.deepEqual(fs.readdirSync(target), [], 'the output folder starts empty');
 });

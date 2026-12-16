@@ -83,6 +83,24 @@ function makeSymlink(target, link, t) {
   }
 }
 
+// Returns the body of the focusFiles handler of the webview client. The
+// handler is taken by its braces so that the check keeps working when the
+// handler grows.
+function focusFilesHandler(client) {
+  const start = client.indexOf("msg.type === 'focusFiles'");
+  assert.ok(start >= 0, 'the focusFiles handler exists');
+  const open = client.indexOf('{', start);
+  let depth = 0;
+  for (let index = open; index < client.length; index += 1) {
+    if (client[index] === '{') depth += 1;
+    else if (client[index] === '}') {
+      depth -= 1;
+      if (depth === 0) return client.slice(start, index + 1);
+    }
+  }
+  return client.slice(start);
+}
+
 let BASE_BRANCH = '';
 
 function setupRepo() {
@@ -1073,9 +1091,7 @@ test('v1.1.6 committing a single file keeps only that file checked', async () =>
 test('v1.1.6 the commit panel clears the other checked files when focusing a single file', () => {
   const source = fs.readFileSync(require.resolve('../src/views/commitPanel'), 'utf8');
   const client = source.slice(source.indexOf('const COMMIT_CLIENT_JS = `'), source.indexOf('</script>'));
-  const match = client.match(/msg\.type === 'focusFiles'([\s\S]{0,400})/);
-  assert.ok(match, 'the focusFiles handler exists');
-  const handler = match[1];
+  const handler = focusFilesHandler(client);
   assert.ok(handler.includes('state.checked = new Set()'), 'focusing a file clears the other checked files');
   assert.ok(handler.includes('exclusive'), 'the handler honours the exclusive flag');
   const cleared = handler.indexOf('state.checked = new Set()');
@@ -1112,7 +1128,6 @@ test('v1.1.6 the commit panel keeps the other checked files when the caller opts
 test('v1.1.6 the commit panel honours the exclusive flag in the webview handler', () => {
   const source = fs.readFileSync(require.resolve('../src/views/commitPanel'), 'utf8');
   const client = source.slice(source.indexOf('const COMMIT_CLIENT_JS = `'), source.indexOf('</script>'));
-  const match = client.match(/msg\.type === 'focusFiles'([\s\S]{0,400})/);
-  const handler = match[1];
+  const handler = focusFilesHandler(client);
   assert.ok(handler.includes('msg.exclusive !== false'), 'the exclusive flag decides whether the selection is cleared');
 });
