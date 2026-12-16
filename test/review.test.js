@@ -552,9 +552,11 @@ test('path normalization refreshes when a nonexistent path becomes a symlink', (
   const target = path.join(root, 'target');
   const link = path.join(root, 'link');
   fs.mkdirSync(target);
-  assert.equal(normalizePathForComparison(link), link);
+  // The comparison form is lower cased on Windows, so the expectation is too.
+  const expected = (value) => (process.platform === 'win32' ? value.replace(/\//g, '\\').toLowerCase() : value);
+  assert.equal(normalizePathForComparison(link), expected(link));
   if (!makeSymlink(target, link, t)) return;
-  assert.equal(normalizePathForComparison(link), fs.realpathSync(target));
+  assert.equal(normalizePathForComparison(link), expected(fs.realpathSync(target)));
 });
 
 test('every declared command is registered exactly once in src/commands.js', () => {
