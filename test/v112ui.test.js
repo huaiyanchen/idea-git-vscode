@@ -517,3 +517,9 @@ test('the package nls files ship with the same keys (packaging)', () => {
     assert.ok(zh[key], `zh.${key} is filled`);
   }
 });
+
+test('the package script creates the output folder before packing (packaging)', () => {
+  const scripts = require('../package.json').scripts;
+  assert.ok(scripts.package.includes('mkdir -p dist'), 'the output folder is created');
+  assert.ok(scripts.package.includes('--out dist/'), 'the package lands in the output folder');
+});
