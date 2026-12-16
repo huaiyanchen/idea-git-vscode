@@ -98,7 +98,7 @@
   - nls 护栏原来只比键集、不比数量，两个文件同时少一个键也发现不了；现把 168 这个数量也钉住。
   - README 里写死的 `1.1.1` 版本号（标题与三处 VSIX 文件名）已更新为 1.1.6 —— 每次发版要跟着改，记入后续清单。
   - 复审提出"CHANGELOG 里 v1.1.6 又把 v1.1.5 的修复写了一遍"：**这条不成立**。复审比对的是远端分支 `origin/feature/v1.1.5`（= c42f8dc），而**实际发布的 v1.1.5 是 tag `v1.1.5` = 40bbabf**，不含真实路径解析那一版（已用 `git merge-base --is-ancestor 45c194e v1.1.5^{}` 核过）。CHANGELOG 写法正确。
-- 验证：`npm test` 195 项通过（普通态、`core.autocrlf=true` 态、以及把源码整体转成 CRLF 后各一次），`npm run build` 通过；`npm run test:no-symlinks`（模拟 Windows 无开发者模式、符号链接建不出来）187 通过 / 8 跳过 / 0 失败。VSIX 39 files / 141.29 KB / 144679 bytes，包内无 `test/`、version 1.1.6、en/zh nls 各 168 键且键集一致、128 条命令全部带 category、`ideaGit.fileMenu` 25 条无 `when:false`。变异矩阵合计 41 项（扫描与配色 32 项 + 独占提交 4 项 + 本轮新增护栏 5 项），捕获 39 项：未捕获的两项是"按需扫描每 1 个目录就让出一次事件循环"（只改分片粒度、只影响性能不影响正确性）与一项标注为对照组的无效变异（只加注释）。owner 真实目录 `D:\finedev\product` 上 12 项专项复核全过、8 轮扫描稳定 14/14 仓且零截断、B3 复现用例通过。
+- 验证（全部在**从交付 bundle 克隆出的干净副本**上实测，不依赖开发工作树）：`npm test` 195 项通过（普通态；把工作树整体转成 CRLF 后一次 —— 195/195；`core.autocrlf=true` 检出一次 —— 195/195，但这一态因为 `.gitattributes` 钉了 `* text=auto eol=lf`，检出结果与普通态**逐字节相同**，等于没加覆盖；顺带说明 owner 的 Windows 检出也是 LF，不会踩 CRLF 的坑），`npm run build` 通过；`npm run test:no-symlinks`（模拟 Windows 无开发者模式、符号链接建不出来）187 通过 / 8 跳过 / 0 失败。VSIX 39 files / 141.29 KB / 144679 bytes，包内无 `test/`、`src/`、`scripts/`，version 1.1.6、en/zh nls 各 168 键且键集一致且无空值、128 条命令全部带 category 且全部 `ideaGit.` 前缀、`ideaGit.fileMenu` 25 条无 `when:false`。变异矩阵合计 41 项（扫描与配色 32 项 + 独占提交 4 项 + 本轮新增护栏 5 项），捕获 39 项：未捕获的两项是"按需扫描每 1 个目录就让出一次事件循环"（只改分片粒度、只影响性能不影响正确性）与一项标注为对照组的无效变异（只加注释）。owner 真实目录 `D:\finedev\product` 上 12 项专项复核全过（14 仓 / 14 名唯一 / 14 色唯一、`ensureRepoForFile` 48ms 返回、深层文件归最内层仓、同级仓被带出来、截断日志整轮一条、配色可复现）、8 轮扫描稳定 14/14 仓且零截断（505–705ms）、B3 复现用例通过。
 
 ## 7. v1.1.3 健壮性收尾记录（2026-12-15）
 
