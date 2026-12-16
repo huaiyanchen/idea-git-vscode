@@ -17,6 +17,7 @@ Module._load = function (request, parent, isMain) {
 const { GitContext } = require('../src/context');
 const { setOutputChannel } = require('../src/git/cli');
 const { buildCommitModel } = require('../src/views/commitPanel');
+const { setNormalizedPathCacheOptions } = require('../src/util');
 const { ROOT_COLORS } = require('../src/ui/repoPresentation');
 const { updateRepoPresentation } = require('../src/ui/repoPresentation');
 const pkg = require('../package.json');
@@ -138,6 +139,7 @@ test('v1.1.4 repository scanning has a directory budget and reports truncation',
     const elapsed = performance.now() - started;
     assert.ok(elapsed < 30000, `scan did not finish within its budget: ${elapsed}ms`);
     assert.ok(logs.some((line) => line.includes('Repository scan stopped') && line.includes('3000ms')), 'budget truncation must be logged');
+    assert.equal(logs.filter((line) => line.includes('Repository scan stopped')).length, 1, 'the truncation is reported once');
   } finally {
     Date.now = now;
     ctx.dispose();
@@ -547,5 +549,113 @@ test('v1.1.5 a repository at the deepest level is discovered', async (t) => {
   const ctx = context();
   await ctx.discoverRepos([workspace]);
   assert.ok(roots(ctx).includes(path.resolve(deepest)), 'the deepest repository is discovered');
+  ctx.dispose();
+});
+
+test('v1.1.5 a dynamically registered repository survives the next scan', async (t) => {
+  resetSettings(t);
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v115-dynamic-keep-'));
+  const outside = repository(path.join(workspace, 'outside'));
+  const ctx = context();
+  await ctx.discoverRepos([workspace]);
+  ctx.registerRepo(outside);
+  assert.ok(roots(ctx).includes(path.resolve(outside)), 'the dynamically registered repository is listed');
+  await ctx.discoverRepos([workspace]);
+  assert.ok(roots(ctx).includes(path.resolve(outside)), 'the dynamically registered repository is not dropped by the next scan');
+  ctx.dispose();
+});
+
+test('v1.1.5 the on-demand scan does not resolve every directory on the file system', async (t) => {
+  resetSettings(t);
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v115-adaptive-realpath-'));
+  for (let index = 0; index < 40; index += 1) {
+    fs.mkdirSync(path.join(workspace, `plain-${index}`, 'nested'), { recursive: true });
+  }
+  repository(path.join(workspace, 'plain-0', 'repo'));
+  // Count only the directories that are resolved during the scan itself: the
+  // path helpers resolve a path on their own, that is not what this guards.
+  const originalRealpath = fs.realpathSync;
+  const originalNative = fs.realpathSync.native;
+  const scanRoot = path.resolve(workspace);
+  let calls = 0;
+  const counted = (...args) => {
+    if (typeof args[0] === 'string' && args[0].startsWith(scanRoot)) calls += 1;
+    return originalRealpath(...args);
+  };
+  fs.realpathSync = counted;
+  fs.realpathSync.native = counted;
+  const ctx = context();
+  try {
+    await ctx.scanReposAround(workspace, null);
+  } finally {
+    fs.realpathSync = originalRealpath;
+    fs.realpathSync.native = originalNative;
+  }
+  assert.ok(calls <= 2, `the on-demand scan resolved ${calls} directories on the file system`);
+  ctx.dispose();
+});
+
+test('v1.1.5 the initial scan reports a truncated scan once', async (t) => {
+  resetSettings(t);
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v115-truncate-once-'));
+  t.after(() => { fs.rmSync(workspace, { recursive: true, force: true }); });
+  for (let index = 0; index < 40; index += 1) {
+    fs.mkdirSync(path.join(workspace, `plain-${index}`, 'nested'), { recursive: true });
+  }
+  // The clock is moved past the scan budget so that the scan really stops
+  // early; otherwise the assertion below would hold without any truncation.
+  const now = Date.now;
+  let clock = 0;
+  Date.now = () => clock;
+  logs.length = 0;
+  const ctx = context();
+  try {
+    const scan = ctx.discoverRepos([workspace]);
+    clock += 3001;
+    await scan;
+    const reported = logs.filter((line) => line.includes('Repository scan stopped'));
+    assert.equal(reported.length, 1, `the truncation is reported ${reported.length} times`);
+  } finally {
+    Date.now = now;
+    ctx.dispose();
+  }
+});
+
+test('v1.1.5 a dynamically registered repository survives the next scan on a case-insensitive file system', async (t) => {
+  resetSettings(t);
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-v115-dynamic-win-'));
+  const workspace = path.join(base, 'workspace');
+  fs.mkdirSync(workspace, { recursive: true });
+  // The repository sits next to the workspace, so only the dynamic registration
+  // can keep it in the list.
+  const outside = repository(path.join(base, 'outside'));
+  const ctx = context();
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  setNormalizedPathCacheOptions({ reset: true });
+  try {
+    await ctx.discoverRepos([workspace]);
+    ctx.registerRepo(outside);
+    assert.equal(ctx.repos.length, 1, 'the dynamically registered repository is listed');
+    await ctx.discoverRepos([workspace]);
+    assert.equal(ctx.repos.length, 1, 'the dynamically registered repository is not dropped by the next scan');
+    assert.ok(ctx.repos.some((repo) => ctx.normalizeRoot(repo.root) === ctx.normalizeRoot(outside)), 'the known repository is still the same one');
+  } finally {
+    Object.defineProperty(process, 'platform', originalPlatform);
+    setNormalizedPathCacheOptions({ reset: true });
+  }
+  ctx.dispose();
+});
+
+test('v1.1.5 the scan key ignores the case on a case-insensitive file system', async (t) => {
+  resetSettings(t);
+  const ctx = context();
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'win32', configurable: true });
+  try {
+    assert.equal(ctx._scanKey('/Repo/Sub'), ctx._scanKey('/repo/sub'), 'the scan key ignores the case');
+  } finally {
+    Object.defineProperty(process, 'platform', originalPlatform);
+  }
   ctx.dispose();
 });
