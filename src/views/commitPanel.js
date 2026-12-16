@@ -86,10 +86,10 @@ function buildTreeForFiles(files, groupBy, multiRepo) {
   }
 
   const rootNodes = [];
-  const findOrMake = (arr, key, kind, label) => {
+  const findOrMake = (arr, key, kind, label, repoColor, repoRoot) => {
     let found = arr.find((n) => n.key === key);
     if (!found) {
-      found = { key, kind, label, children: [], files: [] };
+      found = { key, kind, label, children: [], files: [], repoColor, repoRoot };
       arr.push(found);
     }
     return found;
@@ -101,7 +101,7 @@ function buildTreeForFiles(files, groupBy, multiRepo) {
     let parentNode = null;
 
     if (useRepo) {
-      parentNode = findOrMake(container, prefix, 'repo', f.repoName);
+      parentNode = findOrMake(container, prefix, 'repo', f.repoName, f.repoColor, f.repoRoot);
       container = parentNode.children;
     }
 
@@ -132,7 +132,7 @@ function buildTreeForFiles(files, groupBy, multiRepo) {
 
     if (parentNode) parentNode.files.push(f);
     else {
-      const rootBucket = findOrMake(rootNodes, `r:${f.repoRoot}|root`, 'repo', f.repoName);
+      const rootBucket = findOrMake(rootNodes, `r:${f.repoRoot}|root`, 'repo', f.repoName, f.repoColor, f.repoRoot);
       rootBucket.files.push(f);
     }
   }
@@ -171,7 +171,8 @@ function buildCommitModel(repos, changelists, rawOpts = {}) {
     return {
       id: `${repo.root}::${clean}`,
       repoRoot: repo.root,
-      repoName: repo.name,
+      repoName: repo.displayName || repo.name,
+      repoColor: repo.rootColor,
       relPath: clean,
       name: isDirIgnored ? `${base}/` : base,
       dir: dir === '.' ? '' : dir,
@@ -184,7 +185,7 @@ function buildCommitModel(repos, changelists, rawOpts = {}) {
       untracked: Boolean(e.untracked),
       ignored: Boolean(e.ignored),
       conflicted: Boolean(e.conflicted),
-      moduleName: typeof repo.detectModule === 'function' ? repo.detectModule(clean) : repo.name,
+      moduleName: typeof repo.detectModule === 'function' ? repo.detectModule(clean) : (repo.displayName || repo.name),
     };
   };
 
@@ -502,6 +503,8 @@ const COMMIT_CLIENT_JS = `
     if (node.kind === 'dir') {
       ico.innerHTML = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 4.5C2 3.7 2.7 3 3.5 3h3l1.4 1.5h4.6c.8 0 1.5.7 1.5 1.5v5.5c0 .8-.7 1.5-1.5 1.5h-9C2.7 13 2 12.3 2 11.5v-7z"/></svg>';
     } else if (node.kind === 'repo') {
+      ico.style.color = node.repoColor || '';
+      ico.title = node.repoRoot || '';
       ico.innerHTML = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><line x1="2.5" y1="6.5" x2="13.5" y2="6.5"/></svg>';
     } else {
       ico.innerHTML = '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><polygon points="8,2 14,5.5 14,10.5 8,14 2,10.5 2,5.5"/></svg>';

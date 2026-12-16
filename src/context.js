@@ -8,13 +8,19 @@ const { promisify } = require('util');
 const { EventEmitter } = require('events');
 const { Repo, resolveGitDir } = require('./git/repo');
 const { mapWithPool } = require('./git/cli');
+const { logConsole } = require('./git/cli');
 const { getConfig, isSameOrChildPath, normalizeRel, normalizePathForComparison } = require('./util');
+const { updateRepoPresentation } = require('./ui/repoPresentation');
 
 const SKIP_DIRS = new Set([
-  'node_modules', '.git', 'dist', 'build', 'out', 'target', '.venv', 'venv', '__pycache__',
+  'node_modules', '.git', 'dist', 'build', 'target', '.venv', 'venv', '__pycache__',
   '.idea', '.vscode', '.gradle', 'vendor', 'bin', 'obj', '.next', 'coverage', '.mvn', 'Pods',
 ]);
 const DEFAULT_MAX_REPOS = 64;
+const MAX_SCAN_DEPTH = 6;
+const DEFAULT_SCAN_DEPTH = 3;
+const MAX_SCAN_DIRECTORIES = 20000;
+const SCAN_TIME_LIMIT_MS = 3000;
 const DEFAULT_REFRESH_CONCURRENCY = 4;
 const MAX_MISSING_PROBES = 64;
 const MISSING_PROBE_TTL_MS = 5000;
@@ -25,11 +31,13 @@ class GitContext extends EventEmitter {
   constructor(extensionContext) {
     super();
     this.ext = extensionContext;
+    this._getConfig = extensionContext?.getConfig || getConfig;
     this.repos = [];
     this.activeRepo = null;
     this._dynamicRoots = new Set();
     this._workspaceFolders = [];
     this._ensurePromises = new Map();
+    this._adaptiveScanPromises = new Map();
     this._missingDirectoryProbes = new Map();
     this._changelists = this._loadState('ideaGit.changelists', {
       activeId: DEFAULT_CL_ID,
@@ -61,36 +69,53 @@ class GitContext extends EventEmitter {
     return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : DEFAULT_MAX_REPOS;
   }
 
+  get scanDepth() {
+    const configured = Number(getConfig('scanSubfolders', DEFAULT_SCAN_DEPTH));
+    const depth = Math.min(MAX_SCAN_DEPTH, Math.max(0, Number.isFinite(configured) ? Math.floor(configured) : DEFAULT_SCAN_DEPTH));
+    return depth > 0 ? depth + 1 : depth;
+  }
+
   async discoverRepos(workspaceFolders = []) {
     this._workspaceFolders = workspaceFolders.map((folder) => typeof folder === 'string' ? folder : folder.uri.fsPath);
-    const depthLimit = Math.min(3, Math.max(0, Number(getConfig('scanSubfolders', 2))));
+    const depthLimit = this.scanDepth;
     const foundRoots = [];
     const seen = new Set();
-    const discoveredRoots = new Map();
+    const visited = new Set();
 
-    const maxRepos = this.maxRepos;
+    const budget = { visited: 0, deadline: Date.now() + SCAN_TIME_LIMIT_MS, exhausted: false };
     const scan = (dir, depth) => {
-      if (foundRoots.length >= maxRepos) return;
+      if (foundRoots.length >= this.maxRepos) return false;
       const lexicalDir = path.resolve(dir);
-      const resolved = this.normalizeRoot(dir);
-      if (seen.has(resolved)) return discoveredRoots.get(resolved);
-      if (resolveGitDir(resolved)) {
+      let resolved = lexicalDir;
+      try {
+        const realpath = fs.realpathSync.native || fs.realpathSync;
+        resolved = realpath(lexicalDir);
+      } catch {}
+      if (visited.has(resolved) || seen.has(resolved)) return true;
+      visited.add(resolved);
+      budget.visited += 1;
+      if (budget.visited > MAX_SCAN_DIRECTORIES || Date.now() >= budget.deadline) {
+        budget.exhausted = true;
+        return false;
+      }
+      const isRepo = Boolean(resolveGitDir(resolved));
+      if (isRepo) {
         seen.add(resolved);
         foundRoots.push(lexicalDir);
-        discoveredRoots.set(resolved, lexicalDir);
-        return lexicalDir;
       }
-      if (depth >= depthLimit) return;
+      if (isRepo && (this._getConfig('scanNestedRepos', true) === false || depth >= depthLimit)) return true;
+      if (depth >= depthLimit) return true;
       let entries;
       try {
         entries = fs.readdirSync(resolved, { withFileTypes: true });
       } catch {
-        return;
+        return true;
       }
       for (const ent of entries) {
         if (!ent.isDirectory() || SKIP_DIRS.has(ent.name) || ent.name.startsWith('.')) continue;
-        scan(path.join(lexicalDir, ent.name), depth + 1);
+        if (!scan(path.join(lexicalDir, ent.name), depth + 1)) return false;
       }
+      return true;
     };
 
     for (const folder of workspaceFolders) {
@@ -101,11 +126,12 @@ class GitContext extends EventEmitter {
         if (!seen.has(resolved)) {
           seen.add(resolved);
           foundRoots.push(parentRoot);
-          discoveredRoots.set(resolved, parentRoot);
         }
       }
       scan(fsPath, 0);
+      if (budget.exhausted) break;
     }
+    if (budget.exhausted) logConsole(`Repository scan stopped after visiting ${budget.visited} directories or ${SCAN_TIME_LIMIT_MS}ms; increase scanSubfolders or open a deeper folder to discover more repositories.`);
 
     for (const root of this._dynamicRoots) {
       if (seen.has(root)) continue;
@@ -131,6 +157,7 @@ class GitContext extends EventEmitter {
       r.on('change', (ev) => this.emit('repoChange', ev));
       return r;
     });
+    updateRepoPresentation(this.repos, this._workspaceFolders);
 
     if (!this.activeRepo || !nextSet.has(this.normalizeRoot(this.activeRepo.root))) {
       this.activeRepo = this.repos[0] || null;
@@ -191,6 +218,7 @@ class GitContext extends EventEmitter {
     this._dynamicRoots.add(normalized);
     repo.on('change', (ev) => this.emit('repoChange', ev));
     this.repos.push(repo);
+    updateRepoPresentation(this.repos, this._workspaceFolders);
     if (!this.activeRepo) this.activeRepo = repo;
     this.emit('activeRepoChanged', this.activeRepo);
     this.emit('reposChanged', this.repos);
@@ -199,14 +227,23 @@ class GitContext extends EventEmitter {
 
   async ensureRepoForFile(fsPath) {
     if (!fsPath) return null;
-    let best = null;
-    for (const repo of this.repos) {
-      if (isSameOrChildPath(repo.root, fsPath) && (!best || repo.root.length > best.root.length)) best = repo;
+    let directory = fsPath;
+    try {
+      if (fs.statSync(directory).isFile()) directory = path.dirname(directory);
+    } catch {
+      directory = path.dirname(directory);
     }
-    if (best) return best;
+      const containing = this.repos.filter((repo) => isSameOrChildPath(repo.root, fsPath) && !isSameOrChildPath(repo.root, directory));
+    const best = containing.reduce((current, repo) => !current || repo.root.length > current.root.length ? repo : current, null);
+    await this.scanReposAround(directory, best?.root);
+    let bestAfterScan = null;
+    for (const repo of this.repos) {
+      if (isSameOrChildPath(repo.root, fsPath) && (!bestAfterScan || repo.root.length > bestAfterScan.root.length)) bestAfterScan = repo;
+    }
+    if (bestAfterScan) return bestAfterScan;
     const lastProbe = this._missingDirectoryProbes.get(path.dirname(fsPath));
     if (lastProbe && Date.now() - lastProbe < MISSING_PROBE_TTL_MS) return null;
-    const key = this.normalizeRoot(fsPath);
+    const key = `${this.normalizeRoot(directory)}::${this.normalizeRoot(fsPath)}`;
     if (this._ensurePromises.has(key)) return this._ensurePromises.get(key);
     const promise = (async () => {
       const root = await this.findRepoRoot(fsPath);
@@ -220,6 +257,61 @@ class GitContext extends EventEmitter {
       return repo;
     })().finally(() => this._ensurePromises.delete(key));
     this._ensurePromises.set(key, promise);
+    return promise;
+  }
+
+  async scanReposAround(directory, containingRoot) {
+    const root = path.resolve(directory);
+    if (containingRoot && this.normalizeRoot(containingRoot) === this.normalizeRoot(root)) return;
+    const key = this.normalizeRoot(root);
+    if (this._adaptiveScanPromises.has(key)) return this._adaptiveScanPromises.get(key);
+    const promise = (async () => {
+      const seen = new Set(this.repos.map((repo) => this.normalizeRoot(repo.root)));
+      const discovered = [];
+      const scanned = new Set();
+      const budget = { visited: 0, deadline: Date.now() + SCAN_TIME_LIMIT_MS };
+      const scan = (dir, depth) => {
+        if (this.repos.length + discovered.length >= this.maxRepos) return;
+        const lexicalDir = path.resolve(dir);
+        let resolved = lexicalDir;
+        try {
+          const realpath = fs.realpathSync.native || fs.realpathSync;
+          resolved = realpath(lexicalDir);
+        } catch {}
+        if (scanned.has(resolved)) return;
+        scanned.add(resolved);
+        if (seen.has(resolved)) {
+          if (!containingRoot || this.normalizeRoot(containingRoot) !== resolved) return;
+        } else if (depth > 0 && this._adaptiveScanPromises.has(resolved) && resolved !== key) return;
+        budget.visited += 1;
+        if (budget.visited > MAX_SCAN_DIRECTORIES || Date.now() >= budget.deadline) {
+          logConsole(`Adaptive repository scan stopped after visiting ${budget.visited} directories or ${SCAN_TIME_LIMIT_MS}ms under ${root}.`);
+          return;
+        }
+        if (resolveGitDir(resolved)) {
+          seen.add(resolved);
+          discovered.push(lexicalDir);
+        if (this._getConfig('scanNestedRepos', true) === false) return;
+        }
+        if (depth >= MAX_SCAN_DEPTH) return;
+        let entries;
+        try {
+          entries = fs.readdirSync(resolved, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const entry of entries) {
+          if (entry.isDirectory() && !SKIP_DIRS.has(entry.name) && !entry.name.startsWith('.')) scan(path.join(lexicalDir, entry.name), depth + 1);
+        }
+      };
+      scan(root, 0);
+      const added = [];
+      for (const repoRoot of discovered) {
+        if (!this.repos.some((repo) => this.normalizeRoot(repo.root) === this.normalizeRoot(repoRoot))) added.push(this.registerRepo(repoRoot));
+      }
+      if (added.length) await Promise.all(added.map((repo) => repo.refresh().catch(() => {})));
+    })();
+    this._adaptiveScanPromises.set(key, promise);
     return promise;
   }
 

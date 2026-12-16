@@ -33,7 +33,8 @@ function aggregateRefs(repos, isFavorite) {
       ...item,
       kind,
       repoRoot: repo.root,
-      repoName: repo.name,
+      repoName: repo.displayName || repo.name,
+      repoColor: repo.rootColor,
       filterVal: `${repo.root}::${item.name}`,
       favorite: isFavorite(repo.root, item.name),
     });

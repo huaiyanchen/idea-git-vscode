@@ -1401,10 +1401,15 @@
         },
         "ideaGit.scanSubfolders": {
           "type": "number",
-          "default": 2,
+          "default": 3,
           "minimum": 0,
-          "maximum": 3,
+          "maximum": 6,
           "description": "%cfg.ideaGit.scanSubfolders%"
+        },
+        "ideaGit.scanNestedRepos": {
+          "type": "boolean",
+          "default": true,
+          "description": "%cfg.ideaGit.scanNestedRepos%"
         },
         "ideaGit.maxRepos": {
           "type": "number",
