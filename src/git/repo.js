@@ -131,6 +131,26 @@ function stateSignature(state) {
   ].join('\u0001');
 }
 
+/**
+ * Map ideaGit.branchSort to a git for-each-ref sort flag.
+ * creatordate is used for the date-based modes: on branches it matches
+ * committerdate, while annotated tags carry their tagger date instead of an
+ * empty committerdate (which made every tag fall back to ascending refname
+ * and show up oldest first).
+ */
+function refSortFlag(sortMode) {
+  if (sortMode === 'refname') return '--sort=refname';
+  return '--sort=-creatordate';
+}
+
+/** Put the current branch at the top of the local list (protectcurrentbranch). */
+function pinCurrentBranch(local) {
+  const current = local.find((r) => r.isCurrent);
+  if (!current) return;
+  local.splice(local.indexOf(current), 1);
+  local.unshift(current);
+}
+
 class Repo extends EventEmitter {
   constructor(root) {
     super();
@@ -257,7 +277,7 @@ class Repo extends EventEmitter {
 
   async getRefs() {
     const sortMode = getConfig('branchSort', 'committerdate');
-    const sortFlag = sortMode === 'refname' ? '--sort=refname' : '--sort=-committerdate';
+    const sortFlag = refSortFlag(sortMode);
     const fmt = [
       '%(refname)',
       '%(refname:short)',
@@ -269,7 +289,9 @@ class Repo extends EventEmitter {
       '%(subject)',
     ].join(LOG_SEP);
     const res = await runGit(this.root, ['for-each-ref', sortFlag, `--format=${fmt}`, 'refs/heads', 'refs/remotes', 'refs/tags']);
-    return parseRefs(res.stdout);
+    const refs = parseRefs(res.stdout);
+    if (sortMode === 'protectcurrentbranch') pinCurrentBranch(refs.local);
+    return refs;
   }
 
   /**
@@ -661,4 +683,6 @@ module.exports = {
   Repo,
   resolveGitDir,
   detectOperation,
+  refSortFlag,
+  pinCurrentBranch,
 };

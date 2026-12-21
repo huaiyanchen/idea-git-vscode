@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.8
+
+### Fixes
+
+- Keep the version history in order in the documentation: the README release notes and this changelog are listed newest first (`v1.1.7` down to `v1.0.2`), and a test now fails if a new section is inserted out of order.
+- Make every `ideaGit.branchSort` option work: committerdate and refname behave as before, while protectcurrentbranch keeps the date order and pins the current branch to the top of the local list.
+- Sort tags newest first at the source: annotated tags now carry their tagger date (`-creatordate`), so the Branches tree and the Git Log tags already arrive newest first.
+
 ## 1.1.7
 
 ### Fixes
@@ -94,15 +102,6 @@
 - Keep the passive inline Blame silent outside a repository so switching files in a mixed workspace no longer pops a warning, while an explicit Annotate still reports the missing repository once.
 - Reuse the failed repository probe inside `ensureRepoForFile` so a folder outside Git is no longer probed with `git rev-parse` on every editor switch, and report concurrent file commands without one swallowing the other message.
 
-## 1.0.2
-
-- Full pure-JS zero-dependency implementation of IntelliJ IDEA Git workflows for VS Code / Cursor / Qoder.
-- Dual Activity Bar tool windows: **Commit (`Alt+0`)** and **Git (`Alt+9`)**.
-- Multi-Changelist support, Group By (Repository / Module / Directory + Compact Directories), Hunk-level Partial Commit dialog, Amend (HEAD & older commits), Before-Commit checks, AI Commit Message generation.
-- Four-pane Git Log with vector SVG graph, interactive rebase dialog, Undo Commit / Reword / Drop / Squash / Push All up to Here.
-- Branches popup (``Ctrl+Shift+` ``), VCS Operations popup (``Alt+` ``), Push Commits dialog (`Ctrl+Shift+K`), multi-repo Update Project (`Ctrl+T`), Smart Checkout, Worktrees, Annotate with `-w -M -C` (`Alt+B`), Shelf & Patch tools.
-- Bilingual support (English & Simplified Chinese).
-
 ## 1.1.0
 
 - Add a native `Git` submenu for editors, Explorer files/folders and editor tabs, including Commit File, revision comparisons, Reset HEAD and Clone.
@@ -127,3 +126,12 @@
 - Only offer `Undo Commit` for the current HEAD commit, refresh the Commit tab when switching back from Shelf and preview the diff on a single click.
 - Keep Blame heat maps per editor and remove the duplicated webview strings from `package.nls.json`.
 - Keep the Blame heat map editor set consistent so annotating a second file never breaks the heat map, and re-read the Git state before resolving the commit panel focus targets.
+
+## 1.0.2
+
+- Full pure-JS zero-dependency implementation of IntelliJ IDEA Git workflows for VS Code / Cursor / Qoder.
+- Dual Activity Bar tool windows: **Commit (`Alt+0`)** and **Git (`Alt+9`)**.
+- Multi-Changelist support, Group By (Repository / Module / Directory + Compact Directories), Hunk-level Partial Commit dialog, Amend (HEAD & older commits), Before-Commit checks, AI Commit Message generation.
+- Four-pane Git Log with vector SVG graph, interactive rebase dialog, Undo Commit / Reword / Drop / Squash / Push All up to Here.
+- Branches popup (``Ctrl+Shift+` ``), VCS Operations popup (``Alt+` ``), Push Commits dialog (`Ctrl+Shift+K`), multi-repo Update Project (`Ctrl+T`), Smart Checkout, Worktrees, Annotate with `-w -M -C` (`Alt+B`), Shelf & Patch tools.
+- Bilingual support (English & Simplified Chinese).
