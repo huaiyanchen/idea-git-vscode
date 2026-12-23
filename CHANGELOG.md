@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.9
+
+### Documentation
+
+- Condensed the README to a short summary plus a link to this changelog: the
+  marketplace details page used to carry nine sections of per-release history,
+  which duplicated the changelog and let the two drift out of order. The full
+  history now lives here only, and a test keeps the README down to its newest
+  section.
+
 ## 1.1.8
 
 ### Fixes

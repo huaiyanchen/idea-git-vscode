@@ -153,3 +153,7 @@
 - 修文档版本顺序：README 与 CHANGELOG 按最新在前排列（此前 README 基本是升序、CHANGELOG 末尾 1.0.2/1.1.0 倒置），并新增 smoke 护栏（版本小节必须严格递减、首条 = package.json version，已做变异验证）。
 - 修 `ideaGit.branchSort` 死选项：`protectcurrentbranch` 此前不生效（代码只判 refname），现在按日期排序且把当前分支置顶。
 - 源头标签排序改 `-creatordate`（annotated 标签此前 committerdate 为空、回退 refname 升序）。
+
+## 增量（v1.1.9，2026-12-23）
+
+- README 精简（owner 拍板）：删除 8 个旧版本段，只保留最新一版摘要 + Changelog 链接，134 → 53 行；版本历史只在 CHANGELOG 维护。smoke 护栏改为：CHANGELOG 严格递减 + README 恰好 1 段且等于 package.json version（防止旧段塞回 README）。

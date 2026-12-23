@@ -74,22 +74,23 @@ test('protectcurrentbranch pins the current branch to the top of the local list'
   pinCurrentBranch([{ name: 'x', isCurrent: false }]);
 });
 
-test('CHANGELOG.md and README.md version sections are strictly descending (newest first)', () => {
+test('documentation version sections follow the rules (CHANGELOG strictly descending, README exactly one)', () => {
   const versionHeaderGlobal = /^## (?:v)?(\d+)\.(\d+)\.(\d+)\b/gm;
   const versionHeader = /^## (?:v)?(\d+)\.(\d+)\.(\d+)\b/m;
-  const parse = (text, file) => {
+  const headersOf = (file) => {
     const found = [];
-    for (const m of text.matchAll(versionHeaderGlobal)) found.push(m[0]);
-    assert.ok(found.length >= 2, `${file} has too few version sections: ${found.join(', ')}`);
+    for (const m of fs.readFileSync(path.join(root, file), 'utf8').matchAll(versionHeaderGlobal)) found.push(m[0]);
     return found;
   };
-  const pkgVersion = [pkg.version.split('.').map(Number)];
+  const versionsOf = (headers) => headers.map((h) => h.match(versionHeader).slice(1).map(Number));
   const before = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
-  const check = (file, headers) => {
-    const versions = headers.map((h) => h.match(versionHeader).slice(1).map(Number));
-    assert.deepEqual(versions, versions.slice().sort(before).reverse(), `${file} sections are not strictly descending: ${headers.join(', ')}`);
-    assert.deepEqual(versions[0], pkgVersion[0], `${file} newest section (${versions[0]}) does not match package.json version ${pkg.version}`);
-  };
-  check('CHANGELOG.md', parse(fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8'), 'CHANGELOG.md'));
-  check('README.md', parse(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), 'README.md'));
+
+  const changelog = versionsOf(headersOf('CHANGELOG.md'));
+  assert.ok(changelog.length >= 2, `CHANGELOG.md needs at least two version sections: ${changelog.length}`);
+  assert.deepEqual(changelog, changelog.slice().sort(before).reverse(), `CHANGELOG.md sections are not strictly descending`);
+  assert.deepEqual(changelog[0], pkg.version.split('.').map(Number), `CHANGELOG.md newest section (${changelog[0]}) does not match package.json version ${pkg.version}`);
+
+  const readme = versionsOf(headersOf('README.md'));
+  assert.equal(readme.length, 1, `README.md must hold exactly one version section (condensed); found ${readme.length}: ${readme.join(', ')}`);
+  assert.deepEqual(readme[0], pkg.version.split('.').map(Number), `README.md version section (${readme[0]}) does not match package.json version ${pkg.version}`);
 });
