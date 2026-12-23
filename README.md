@@ -1,4 +1,4 @@
-# IDEA Git Workbench for VS Code (v1.1.9)
+# IDEA Git Workbench for VS Code (v1.1.10)
 
 在 VS Code / Cursor / Qoder 中完整复刻 **IntelliJ IDEA 的 Git 工具窗、工作流与快捷键习惯**。全部命令直连系统 `git` CLI，零外部运行时依赖，不与内置 Git 扩展抢占 SCM 视图。
 
@@ -44,10 +44,8 @@ npm run make-sample # 生成 sample/ 样例仓库用于 F5 调试
 - **Annotate / Blame（`Alt+B`）**：默认启用 `-w -M -C`，行内幽灵提示 + 全文件左侧槽注释，Hover 支持跳转 Git Log 与 **Annotate Previous Revision**；`Alt+Shift+H` 查看选中行历史（`git log -L`）。
 - **Shelf & Patch & Conflicts**：Shelf 支持 `Unshelve (Ctrl+Shift+U)`、`Create Patch…`、`Apply Patch…`、`Import Patch to Shelf…`；冲突解决器支持 `Accept Yours` / `Accept Theirs` / 打开合并编辑器。
 
-## v1.1.9 文档更新与排序修复
+## v1.1.10 最短路径消歧与同步角标
 
-- README 精简：全部版本历史移入 [Changelog](./CHANGELOG.md)，本页只保留最新一版摘要。
-- README 与 CHANGELOG 的版本小节统一按最新在前排列，并加了自动化护栏：以后插入顺序错误 `npm test` 直接拦下。
-- `ideaGit.branchSort` 三个选项全部生效：`protectcurrentbranch` 会把当前分支钉在本地列表最上面。
-- 标签在源头就按最新排列（`-creatordate`），Branches 树与 Git Log 的 Tags 到达时已是最新的。
-- 各版本历史见 [Changelog](./CHANGELOG.md)。
+- 同名仓库在 Branches / Shelf / 状态栏 / Push、Rebase 弹窗与所有仓库选择、提示文案中统一显示最短消歧名，如 `hxx-dev-run/sellstd_service`；唯一名仓库保持原名。
+- Branches 仓库节点附 `· ↓N ↑M` 同步角标（无差异不显示），tooltip 给出完整仓库路径与当前/上游分支和 behind/ahead 数；Shelf、Push 卡片、状态栏 tooltip 同样给出完整路径。
+- 所有版本历史见 [Changelog](./CHANGELOG.md)。

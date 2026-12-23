@@ -157,3 +157,10 @@
 ## 增量（v1.1.9，2026-12-23）
 
 - README 精简（owner 拍板）：删除 8 个旧版本段，只保留最新一版摘要 + Changelog 链接，134 → 53 行；版本历史只在 CHANGELOG 维护。smoke 护栏改为：CHANGELOG 严格递减 + README 恰好 1 段且等于 package.json version（防止旧段塞回 README）。
+
+## 增量（v1.1.10，2026-12-23）
+
+- 多仓辨识（方案一）落地：`repoPresentation.js` 的 `candidatesFor` 改为从短到长生成候选，同级同名仓库先取 2 段（`hxx-dev-run/sellstd_service`），仍有冲突才逐级补齐到 3 段，不再无条件带顶层前缀；`registerRepo` 动态注册后继续调用 `updateRepoPresentation`，新增单测锁定已注册仓库会即时改名。
+- 展示入口统一 `repo.displayName || repo.name`：Branches、Shelf、状态栏、Push 弹窗、Interactive Rebase 弹窗、`pickRepo`（选项加 `detail: r.root`）及 Push / Pull / Fetch / Rollback / Hard Reset / Remotes / Worktrees 文案；worktree 默认目录名仍用 `repo.name`。
+- tooltip 补齐完整路径：Branches 仓库节点（路径 + 当前分支 + 上游 + behind/ahead）、Shelf 仓库节点、状态栏、Push 卡片头；Branches 仓库节点 description 增加 `· ↓N ↑M` 角标，无差异时不留多余分隔符。
+- 新增 `test/v1110.test.js` 覆盖三组同名 sellstd_*、唯一名、动态注册、三个视图渲染、推送载荷与文案护栏；`package.json` 版本升至 1.1.10。

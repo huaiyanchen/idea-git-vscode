@@ -26,13 +26,13 @@ async function openInteractiveRebaseDialog(repo, baseSha) {
 
   const panel = vscode.window.createWebviewPanel(
     'ideaGit.rebaseDialog',
-    `Interactive Rebase — ${repo.name}`,
+    `Interactive Rebase — ${repo.displayName || repo.name}`,
     vscode.ViewColumn.Active,
     { enableScripts: true }
   );
 
   const nonce = getNonce();
-  panel.webview.html = renderRebaseHtml(nonce, repo.name, parentBase, oldestFirst);
+  panel.webview.html = renderRebaseHtml(nonce, repo.displayName || repo.name, parentBase, oldestFirst);
 
   panel.webview.onDidReceiveMessage(async (msg) => {
     if (msg.type === 'cancel') {

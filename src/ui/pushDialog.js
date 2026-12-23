@@ -17,7 +17,7 @@ async function collectPushPayloads(repos) {
       const state = repo.state || {};
       const base = {
         root: repo.root,
-        name: repo.name,
+        name: repo.displayName || repo.name,
         branch: state.branch,
         upstream: state.upstream || (state.branch ? `origin/${state.branch}` : ''),
         hasUpstream: Boolean(state.upstream),
@@ -99,7 +99,7 @@ async function openPushDialog(ctx, targetRepo = null, targetSha = '') {
           });
           pushed++;
         } catch (err) {
-          vscode.window.showErrorMessage(`Push ${r.name} 失败: ${err.message}`);
+          vscode.window.showErrorMessage(`Push ${r.displayName || r.name} 失败: ${err.message}`);
         }
       }
       if (pushed > 0) {
@@ -174,6 +174,7 @@ function renderPushHtml(nonce, repoPayloads, targetSha) {
 
     const nameEl = document.createElement('span');
     nameEl.textContent = r.name;
+    nameEl.title = r.root;
 
     const mapEl = document.createElement('span');
     mapEl.className = 'branch-map';

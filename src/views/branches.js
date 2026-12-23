@@ -26,8 +26,9 @@ class BranchesTreeProvider {
         return this._repoGroups(this.ctx.repos[0]);
       }
       return this.ctx.repos.map((repo) => {
-        const item = new vscode.TreeItem(repo.name, vscode.TreeItemCollapsibleState.Expanded);
-        item.description = repo.state.branch || '';
+        const item = new vscode.TreeItem(repo.displayName || repo.name, vscode.TreeItemCollapsibleState.Expanded);
+        item.description = this._repoDescription(repo);
+        item.tooltip = this._repoTooltip(repo);
         item.iconPath = new vscode.ThemeIcon('repo');
         item.kind = 'repo';
         item.repo = repo;
@@ -74,6 +75,25 @@ class BranchesTreeProvider {
       });
     }
     return [];
+  }
+
+  _repoDescription(repo) {
+    const st = repo.state || {};
+    const parts = [`${st.branch || ''}${st.upstream ? ` → ${st.upstream}` : ''}`];
+    const arrows = [];
+    if (st.behind > 0) arrows.push(`↓${st.behind}`);
+    if (st.ahead > 0) arrows.push(`↑${st.ahead}`);
+    if (arrows.length) parts.push(arrows.join(' '));
+    return parts.filter(Boolean).join(' · ');
+  }
+
+  _repoTooltip(repo) {
+    const st = repo.state || {};
+    const lines = [repo.root];
+    lines.push(`当前分支: ${st.branch || '(no branch)'}`);
+    if (st.upstream) lines.push(`上游分支: ${st.upstream}`);
+    lines.push(`落后 ${st.behind || 0} / 领先 ${st.ahead || 0}（按上次 fetch 计）`);
+    return lines.join('\n');
   }
 
   _repoGroups(repo) {

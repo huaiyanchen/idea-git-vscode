@@ -34,10 +34,10 @@ class IdeaStatusBar {
     if (st.behind > 0) arrows.push(`↓${st.behind}`);
     if (st.ahead > 0) arrows.push(`↑${st.ahead}`);
     const suffix = arrows.length ? ` ${arrows.join(' ')}` : '';
-    const repoPrefix = this.ctx.repos.length > 1 ? `${repo.name}: ` : '';
+    const repoPrefix = this.ctx.repos.length > 1 ? `${repo.displayName || repo.name}: ` : '';
 
     this.branchItem.text = `$(git-branch) ${repoPrefix}${br}${suffix}`;
-    this.branchItem.tooltip = `IDEA Git 分支：${br}${st.upstream ? ` → ${st.upstream}` : ''}\n点击打开 Branches 弹窗 (Ctrl+Shift+\`)`;
+    this.branchItem.tooltip = `IDEA Git 分支：${br}${st.upstream ? ` → ${st.upstream}` : ''}\n仓库：${repo.root}\n点击打开 Branches 弹窗 (Ctrl+Shift+\`)`;
     this.branchItem.show();
 
     this.syncItem.text = `$(cloud-download)`;

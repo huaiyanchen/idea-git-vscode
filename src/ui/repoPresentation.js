@@ -60,7 +60,11 @@ function updateRepoPresentation(repos, workspaceFolders = []) {
 function candidatesFor(repo, workspaceFolders) {
   const relative = relativeSegments(repo.root, workspaceFolders);
   const absolute = normalizeRel(repo.root).split('/').filter(Boolean);
-  const candidates = [relative, absolute].flatMap((segments) => segments ? segments.map((_part, index) => segments.slice(index).join('/')) : []);
+  // Shortest suffix first, so a clash only costs one extra leading segment.
+  const candidates = [relative, absolute].flatMap((segments) => {
+    if (!segments) return [];
+    return segments.map((_part, index) => segments.slice(index).join('/')).reverse();
+  });
   return Array.from(new Set(candidates));
 }
 

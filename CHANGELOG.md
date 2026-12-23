@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.1.10
+
+### Fixes
+
+- Same-named repositories are now told apart by the shortest suffix that keeps
+  them unique, wherever they appear: `hxx-dev-run/sellstd_service`,
+  `hxx-dev-push/sellstd_service` and `hxx-dev-switch/sellstd_service` instead
+  of six identical `sellstd_service` rows. The substitution starts at two
+  segments and only adds another leading segment for the repositories that
+  still clash, so an uncommon name such as `ordercenter` keeps its plain name.
+- The disambiguation now reaches every entry point, not just the Log and Commit
+  panels: the Branches tree, the Shelf tree, the status bar, the Push and
+  Interactive Rebase dialogs, the repository picker and the Push / Pull / Fetch
+  / Rollback / Hard Reset / Remotes / Worktrees messages all read the display
+  name.
+- The Branches tree shows the current branch plus a `· ↓N ↑M` sync badge (only
+  the arrows that differ are drawn) and a tooltip with the full repository
+  path, current branch, upstream and behind/ahead counts. The Shelf tree and
+  the Push dialog card use the full path as their tooltip and title, and the
+  push failure message and status-bar tooltip name the full path as well.
+- A repository registered later by the adaptive scan immediately renames the
+  already known repositories it now clashes with.
+- Worktree folders still derive their default directory name from the plain
+  repository name, so the suggested path stays a single directory.
+
 ## 1.1.9
 
 ### Documentation

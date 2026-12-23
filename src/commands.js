@@ -53,7 +53,7 @@ function registerAllCommands(extCtx, services) {
     if (ctx.repos.length === 1) return ctx.repos[0];
     if (ctx.activeRepo) return ctx.activeRepo;
     const picked = await vscode.window.showQuickPick(
-      ctx.repos.map((r) => ({ label: r.name, description: r.state.branch, repo: r })),
+      ctx.repos.map((r) => ({ label: r.displayName || r.name, description: r.state.branch, detail: r.root, repo: r })),
       { placeHolder: '选择 Git 仓库' }
     );
     return picked ? picked.repo : null;
@@ -239,7 +239,7 @@ function registerAllCommands(extCtx, services) {
         isRemote: true,
       })),
     ];
-    const picked = await vscode.window.showQuickPick(items, { placeHolder: `Git Branches — ${repo.name} (${repo.state.branch})` });
+    const picked = await vscode.window.showQuickPick(items, { placeHolder: `Git Branches — ${repo.displayName || repo.name} (${repo.state.branch})` });
     if (!picked) return;
     if (picked.action === 'new') return vscode.commands.executeCommand('ideaGit.branchCreate', { repo });
     if (picked.action === 'update') return vscode.commands.executeCommand('ideaGit.updateProject');
@@ -325,7 +325,7 @@ function registerAllCommands(extCtx, services) {
   reg('ideaGit.discardAll', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
-    const ans = await vscode.window.showWarningMessage(`确认 Rollback ${repo.name} 的全部本地改动？`, { modal: true }, 'Rollback All');
+    const ans = await vscode.window.showWarningMessage(`确认 Rollback ${repo.displayName || repo.name} 的全部本地改动？`, { modal: true }, 'Rollback All');
     if (ans === 'Rollback All') await actions.discardFiles(repo, repo.state.entries);
   });
   reg('ideaGit.rollbackFile', async (arg) => {
@@ -563,7 +563,7 @@ function registerAllCommands(extCtx, services) {
     const repo = await pickRepo(arg);
     if (!repo) return;
     await actions.pushRepo(repo, { setUpstreamFlag: !repo.state.upstream });
-    vscode.window.showInformationMessage(`已推送 ${repo.name} (${repo.state.branch})。`);
+    vscode.window.showInformationMessage(`已推送 ${repo.displayName || repo.name} (${repo.state.branch})。`);
   });
   reg('ideaGit.forcePush', async (arg) => {
     const repo = await pickRepo(arg);
@@ -585,7 +585,7 @@ function registerAllCommands(extCtx, services) {
     const repo = await pickRepo(arg);
     if (!repo) return;
     await actions.fetchRepo(repo);
-    vscode.window.showInformationMessage(`Fetch 完成：${repo.name}`);
+    vscode.window.showInformationMessage(`Fetch 完成：${repo.displayName || repo.name}`);
   });
   reg('ideaGit.fetchAllRepos', async () => {
     await Promise.all(ctx.repos.map((r) => actions.fetchRepo(r)));
@@ -607,7 +607,7 @@ function registerAllCommands(extCtx, services) {
         { label: 'Pull (Merge)', rebase: false },
         { label: 'Pull (Rebase + Autostash)', rebase: true },
       ],
-      { placeHolder: `Pull — ${repo.name} (${repo.state.branch})` }
+      { placeHolder: `Pull — ${repo.displayName || repo.name} (${repo.state.branch})` }
     );
     if (mode) await actions.pullRepo(repo, { rebase: mode.rebase, autostash: true });
   });
@@ -673,7 +673,7 @@ function registerAllCommands(extCtx, services) {
     const target = await vscode.window.showInputBox({ prompt: 'Target ref (commit, branch or tag)', value: arg?.sha || 'HEAD~1' });
     if (!target) return;
     if (mode.value === 'hard') {
-      const confirm = await vscode.window.showWarningMessage(`Hard reset ${repo.name} to ${target}? Uncommitted changes will be lost.`, { modal: true }, 'Hard Reset');
+      const confirm = await vscode.window.showWarningMessage(`Hard reset ${repo.displayName || repo.name} to ${target}? Uncommitted changes will be lost.`, { modal: true }, 'Hard Reset');
       if (confirm !== 'Hard Reset') return;
     }
     await actions.resetBranch(repo, target, mode.value);
@@ -854,7 +854,7 @@ function registerAllCommands(extCtx, services) {
     const repo = await pickRepo(arg);
     if (!repo) return;
     const [inc, out] = await Promise.all([repo.getIncomingCommits(), repo.getOutgoingCommits()]);
-    vscode.window.showInformationMessage(`${repo.name} (${repo.state.branch}): Incoming ↓${inc.length} / Outgoing ↑${out.length}`);
+    vscode.window.showInformationMessage(`${repo.displayName || repo.name} (${repo.state.branch}): Incoming ↓${inc.length} / Outgoing ↑${out.length}`);
   });
 
   reg('ideaGit.remotesManage', async (arg) => {
@@ -866,7 +866,7 @@ function registerAllCommands(extCtx, services) {
         { label: '$(plus) Add Remote…', act: 'add' },
         ...remotes.map((r) => ({ label: `$(cloud) ${r.name}`, description: r.fetchUrl, remote: r, act: 'edit' })),
       ],
-      { placeHolder: `Manage Remotes — ${repo.name}` }
+      { placeHolder: `Manage Remotes — ${repo.displayName || repo.name}` }
     );
     if (!pick) return;
     if (pick.act === 'add') {
@@ -894,7 +894,7 @@ function registerAllCommands(extCtx, services) {
         { label: '$(plus) Add New Worktree…', act: 'add' },
         ...wts.map((w) => ({ label: `$(folder-library) ${w.branch || '(detached)'}`, description: w.path, wt: w, act: 'open' })),
       ],
-      { placeHolder: `Git Worktrees — ${repo.name}` }
+      { placeHolder: `Git Worktrees — ${repo.displayName || repo.name}` }
     );
     if (!pick) return;
     if (pick.act === 'add') {

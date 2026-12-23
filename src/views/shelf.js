@@ -29,7 +29,8 @@ class ShelfTreeProvider {
       }
       return this.ctx.repos.map((repo) => {
         const count = shelfStore.readEntries(repo).length;
-        const item = new vscode.TreeItem(`${repo.name} (${count})`, vscode.TreeItemCollapsibleState.Expanded);
+        const item = new vscode.TreeItem(`${repo.displayName || repo.name} (${count})`, vscode.TreeItemCollapsibleState.Expanded);
+        item.tooltip = repo.root;
         item.kind = 'repo';
         item.repo = repo;
         item.iconPath = new vscode.ThemeIcon('repo');
