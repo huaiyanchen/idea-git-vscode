@@ -258,9 +258,9 @@ test('v1.1.10 repository pickers and dialogs use display names while worktree fo
   }
 });
 
-test('v1.1.10 package version and documentation sections are bumped to 1.1.10', () => {
+test('v1.1.10 package version and documentation sections are bumped to 1.1.11', () => {
   const pkg = require('../package.json');
-  assert.equal(pkg.version, '1.1.10');
+  assert.equal(pkg.version, '1.1.11');
   const changelog = fs.readFileSync(path.join(__dirname, '..', 'CHANGELOG.md'), 'utf8');
   const sections = [...changelog.matchAll(/^## (\d+\.\d+\.\d+)/gm)].map((match) => match[1]);
   assert.equal(sections[0], pkg.version);

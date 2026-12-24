@@ -164,3 +164,12 @@
 - 展示入口统一 `repo.displayName || repo.name`：Branches、Shelf、状态栏、Push 弹窗、Interactive Rebase 弹窗、`pickRepo`（选项加 `detail: r.root`）及 Push / Pull / Fetch / Rollback / Hard Reset / Remotes / Worktrees 文案；worktree 默认目录名仍用 `repo.name`。
 - tooltip 补齐完整路径：Branches 仓库节点（路径 + 当前分支 + 上游 + behind/ahead）、Shelf 仓库节点、状态栏、Push 卡片头；Branches 仓库节点 description 增加 `· ↓N ↑M` 角标，无差异时不留多余分隔符。
 - 新增 `test/v1110.test.js` 覆盖三组同名 sellstd_*、唯一名、动态注册、三个视图渲染、推送载荷与文案护栏；`package.json` 版本升至 1.1.10。
+
+## 增量（v1.1.11，2026-12-24）
+
+- 根因：`src/views/commitPanel.js` 的 `showPopover` 调用仍写死坐标（提交历史 `30, 220`、Amend 目标 `40, 220`），按钮在面板底部而弹窗按左上角渲染 → 不跟按钮并向右/向下溢出被裁。
+- 修法：`bindClick('historyBtn')`、`amendTargetBtn` 与 Amend 复选框在点击时 `getBoundingClientRect()` 取按钮矩形，存入 `state.pendingAnchors` 并作为 `anchor` 随 `requestHistory` / `requestAmendTargets` / `requestHeadMessage` 发给宿主；宿主回包原样带回 `anchor`，webview 收到后优先取当前按钮矩形（保证回包到达时已布局），再回落到随包锚点。
+- `showPopover(items, x, y, anchorRect)` 新增锚定模式：贴按钮下方 4px，下方空间不足且上方更大时上翻；左右 `clamp` 到视口 4px；上下文菜单仍按指针坐标。`positionPopover` 在 `resize` / `scroll`（捕获）时重算，`Escape` 与点击外部关闭。
+- 样式：`#popover` 改 `width: max-content; max-width: min(480px, calc(100vw - 12px))`，`.pop-item` 加 `overflow: hidden; text-overflow: ellipsis` 并保持 `white-space: nowrap`，锚定菜单项 `title`/`aria-label` 给出全文。Amend 列表用 `checked` 标出当前目标，空列表回落到新增 i18n 键 `noCommits`（中英齐备）。Options 菜单也改锚定 `btnOpts`。
+- 新增 `test/v1111.test.js`（5 项）：按钮回包携带 anchor、正下方展开、底部不足上翻到按钮上方、右侧钳制不溢出、旧回包锚点不覆盖实时矩形、Amend 目标锚定与列表渲染、样式/`Esc`/外部点击护栏、版本与 README/CHANGELOG/nls 一致性；`test/v1110.test.js` 与 `test/workbench.test.js` 的版本断言随 1.1.11 更新，`package.json` / `package-lock.json` 版本 1.1.11，CHANGELOG 顶部新增 `## 1.1.11`，README 单段更新到 1.1.11。
+- 基线说明：工作区原分支 `hyc/fix-commit-amend-popup` 停在 `bf041f9`（早于 v1.1.1–v1.1.10），已按 owner 指定的 main（v1.1.10 = `c7a327c`）重置后重新落地本次改动。

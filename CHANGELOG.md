@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.1.11
+
+### Fixes
+
+- The Commit tool window's **Commit Message History** popover (the clock
+  button) and the **Amend target** popover (`last commit ▾`) now open right
+  next to the button that opened them instead of at a hard-coded spot in the
+  panel, so they no longer drift away from their trigger or get clipped at the
+  bottom and right edges.
+- The button rectangle is measured on click and travels with the
+  `requestHistory` / `requestHeadMessage` / `requestAmendTargets` round trip,
+  so the menu is placed after the git answer arrives and the webview has
+  finished layout.
+- The popover flips above the button when there is not enough room below, is
+  clamped to the viewport on both sides, and never grows beyond
+  `calc(100vw - 12px)`; long commit subjects are ellipsized and show the full
+  text on hover. `Escape`, a click outside and a window resize or scroll keep
+  the popover placed correctly or close it.
+- The Amend target list marks the target currently in effect, and an empty
+  commit list shows a localized "no commits" entry instead of an empty menu.
+- The commit-message history items carry the full text as a tooltip, and the
+  Options menu is anchored to its toolbar button as well.
+
 ## 1.1.10
 
 ### Fixes

@@ -264,6 +264,7 @@ function buildCommitModel(repos, changelists, rawOpts = {}) {
 
 const COMMIT_CLIENT_JS = `
 (function initCommitPanel(rootDoc, api) {
+  const PENDING_ANCHOR_IDS = { requestHistory: 'historyBtn', requestAmendTargets: 'amendTargetBtn', requestHeadMessage: 'amendCb' };
   const doc = rootDoc || document;
   const vscode = api || (typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : { postMessage() {} });
 
@@ -283,6 +284,7 @@ const COMMIT_CLIENT_JS = `
     previewDiff: false,
     focusedIndex: 0,
     flatRows: [],
+    pendingAnchors: {},
   };
 
   const VIEW = {
@@ -606,12 +608,77 @@ const COMMIT_CLIENT_JS = `
 
   function findModelFile(id) { for (const rec of VIEW.files.values()) if (rec.file.id === id) return rec.file; for (const g of state.model.groups) { const scan = nodes => { for (const n of nodes || []) { for (const f of n.files || []) if (f.id === id) return f; const hit = scan(n.children); if (hit) return hit; } }; const hit = scan(g.nodes); if (hit) return hit; for (const f of g.flatFiles || []) if (f.id === id) return f; } return null; }
   function showGroupContextMenu(files, x, y) { showPopover([{label:t('ctxCommitSelected','Commit Selected'),onClick:()=>{state.checked=new Set(files.map(f=>f.id));paintChecks();if(msgEl)msgEl.focus()}},{label:t('ctxRollback'),onClick:()=>vscode.postMessage({type:'rollback',files})},{label:t('ctxShelve'),onClick:()=>vscode.postMessage({type:'shelve',files})},{label:t('ctxMoveChangelist'),onClick:()=>vscode.postMessage({type:'moveManyChangelist',files})},{label:t('newChangelist'),onClick:()=>vscode.postMessage({type:'newChangelist'})},{sep:true},{label:t('expandAll'),onClick:()=>{state.open.clear();render()}},{label:t('collapseAll'),onClick:()=>{for(const k of VIEW.nodes.keys())state.open.set(k,false);render()}}],x,y); }
+  let popoverAnchor = null;
+
   function closePopover() {
+    popoverAnchor = null;
     if (popoverEl) { popoverEl.style.display = 'none'; popoverEl.innerHTML = ''; }
   }
 
-  function showPopover(items, x, y) {
+  /** Viewport size with a safe fallback for the fake DOM used by the tests. */
+  function viewportSize() {
+    const w = (typeof window !== 'undefined' && window.innerWidth) || 0;
+    const h = (typeof window !== 'undefined' && window.innerHeight) || 0;
+    return { w: w || 1024, h: h || 768 };
+  }
+
+  function rectSnapshot(r) {
+    if (!r) return null;
+    const num = (v) => (typeof v === 'number' && isFinite(v) ? v : 0);
+    const top = num(r.top);
+    const left = num(r.left);
+    const width = num(r.width);
+    const height = num(r.height);
+    return {
+      top,
+      left,
+      width,
+      height,
+      bottom: typeof r.bottom === 'number' && isFinite(r.bottom) ? r.bottom : top + height,
+      right: typeof r.right === 'number' && isFinite(r.right) ? r.right : left + width,
+    };
+  }
+
+  function anchorFor(el) {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+    return rectSnapshot(el.getBoundingClientRect());
+  }
+
+  /**
+   * Place an open popover next to its trigger button: below it when there is
+   * room, above it otherwise, and always inside the viewport horizontally.
+   */
+  function positionPopover(anchor) {
+    if (!popoverEl) return null;
+    const { w: vw, h: vh } = viewportSize();
+    const gap = 4;
+    const margin = 4;
+    let box;
+    try {
+      box = rectSnapshot(popoverEl.getBoundingClientRect());
+    } catch (_) {
+      box = null;
+    }
+    const width = box && box.width ? box.width : Math.min(240, Math.max(0, vw - margin * 2));
+    const height = box && box.height ? box.height : 0;
+    const below = vh - anchor.bottom - gap - margin;
+    const above = anchor.top - gap - margin;
+    const dropUp = height > below && above > below;
+    const top = dropUp ? Math.max(margin, anchor.top - gap - height) : Math.min(anchor.bottom + gap, vh - height - margin);
+    const left = Math.max(margin, Math.min(anchor.left, vw - width - margin));
+    popoverEl.style.left = left + 'px';
+    popoverEl.style.top = Math.max(margin, top) + 'px';
+    return { left, top: Math.max(margin, top), width, height, dropUp };
+  }
+
+  /**
+   * Render a menu. With an anchorRect the menu follows the trigger button;
+   * with plain x/y coordinates it is used as a context menu at the pointer.
+   */
+  function showPopover(items, x, y, anchorRect) {
     if (!popoverEl) return;
+    const anchor = anchorRect ? rectSnapshot(anchorRect) : null;
+    popoverAnchor = anchor;
     popoverEl.innerHTML = '';
     for (const it of items) {
       if (it.sep) {
@@ -624,6 +691,7 @@ const COMMIT_CLIENT_JS = `
       const el = doc.createElement('div');
       el.className = 'pop-item';
       el.textContent = (it.checked !== undefined ? (it.checked ? '✓ ' : '   ') : '') + it.label;
+      if (anchor) { el.title = it.label; el.setAttribute('aria-label', it.label); }
       el.addEventListener('click', (e) => {
         e.stopPropagation();
         closePopover();
@@ -632,9 +700,38 @@ const COMMIT_CLIENT_JS = `
       popoverEl.appendChild(el);
     }
     popoverEl.style.display = 'block';
+    if (anchor) {
+      positionPopover(anchor);
+      return;
+    }
     const rect = popoverEl.getBoundingClientRect();
-    popoverEl.style.left = Math.max(4, Math.min(x, window.innerWidth - rect.width - 4)) + 'px';
-    popoverEl.style.top = Math.max(4, Math.min(y, window.innerHeight - rect.height - 4)) + 'px';
+    const { w: vw, h: vh } = viewportSize();
+    popoverEl.style.left = Math.max(4, Math.min(x, vw - rect.width - 4)) + 'px';
+    popoverEl.style.top = Math.max(4, Math.min(y, vh - rect.height - 4)) + 'px';
+  }
+
+  /** Work out where the answered request should be anchored, without a stale rect. */
+  function resolveAnchor(sentAnchor, hostAnchor, id) {
+    if (sentAnchor) return sentAnchor;
+    const el = doc.getElementById(id);
+    if (el) {
+      const rect = anchorFor(el);
+      if (rect) return rect;
+    }
+    return hostAnchor ? rectSnapshot(hostAnchor) : null;
+  }
+
+  /** Send a request that opens an anchored popover once the host answers. */
+  function postAnchoredRequest(type, el) {
+    const anchor = anchorFor(el);
+    if (anchor) state.pendingAnchors[type] = anchor;
+    vscode.postMessage({ type, anchor });
+  }
+
+  function takePendingAnchor(type, hostAnchor) {
+    const anchor = state.pendingAnchors[type] || null;
+    delete state.pendingAnchors[type];
+    return resolveAnchor(anchor, hostAnchor, PENDING_ANCHOR_IDS[type]);
   }
 
   function showFileContextMenu(f, x, y) {
@@ -678,7 +775,7 @@ const COMMIT_CLIENT_JS = `
       { label: t('optSetAuthor') + (o.author ? ' (' + o.author + ')' : ''), onClick: () => vscode.postMessage({ type: 'promptAuthor' }) },
       { label: t('optStagingArea'), checked: !!o.stagingArea, onClick: () => toggle('stagingArea') },
       { label: t('optDoubleClickDiff'), checked: !!o.doubleClickDiff, onClick: () => toggle('doubleClickDiff') },
-    ], 70, 32);
+    ], 70, 32, anchorFor(doc.getElementById('btnOpts')));
   }
 
   function getCheckedFiles() {
@@ -712,7 +809,7 @@ const COMMIT_CLIENT_JS = `
   bindClick('btnCollapse', () => { for (const k of VIEW.nodes.keys()) state.open.set(k, false); render(); });
   bindClick('btnPreview',()=>{state.previewDiff=!state.previewDiff;doc.getElementById('btnPreview').classList.toggle('on',state.previewDiff)});
   bindClick('btnOpts', (e) => { e.stopPropagation(); showOptionsMenu(); });
-  bindClick('historyBtn', (e) => { e.stopPropagation(); vscode.postMessage({ type: 'requestHistory' }); });
+  bindClick('historyBtn', (e) => { e.stopPropagation(); postAnchoredRequest('requestHistory', e.currentTarget || doc.getElementById('historyBtn')); });
   bindClick('aiBtn', (e) => {
     e.stopPropagation();
     if (state.aiBusy) return;
@@ -723,14 +820,14 @@ const COMMIT_CLIENT_JS = `
   bindClick('amendTargetBtn', (e) => {
     e.stopPropagation();
     if (!state.amend) return;
-    vscode.postMessage({ type: 'requestAmendTargets' });
+    postAnchoredRequest('requestAmendTargets', e.currentTarget || doc.getElementById('amendTargetBtn'));
   });
   if (amendEl) {
     amendEl.addEventListener('click', () => {
       state.amend = !!amendEl.checked;
       updateButtons();
       if (state.amend && msgEl && !msgEl.value.trim()) {
-        vscode.postMessage({ type: 'requestHeadMessage' });
+        postAnchoredRequest('requestHeadMessage', amendEl);
       }
     });
   }
@@ -749,6 +846,20 @@ const COMMIT_CLIENT_JS = `
   bindClick('commitBtn', () => triggerCommit(false));
   bindClick('commitPushBtn', () => triggerCommit(true));
   doc.addEventListener('click', () => closePopover());
+  if (doc.addEventListener) {
+    doc.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !popoverEl || popoverEl.style.display !== 'block') return;
+      e.preventDefault();
+      if (typeof e.stopPropagation === 'function') e.stopPropagation();
+      closePopover();
+    });
+  }
+  const repositionPopover = () => { if (popoverAnchor) positionPopover(popoverAnchor); };
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    for (const type of ['resize', 'scroll']) {
+      try { window.addEventListener(type, repositionPopover, true); } catch (_) { /* non-bubbling capture unsupported */ }
+    }
+  }
   bindClick('tabCommit',()=>setTab('commit'));bindClick('tabShelf',()=>setTab('shelf'));
   function setTab(tab){state.activeTab=tab;doc.getElementById('commitContent').style.display=tab==='commit'?'flex':'none';doc.getElementById('shelfContent').style.display=tab==='shelf'?'flex':'none';doc.getElementById('tabCommit').classList.toggle('active',tab==='commit');doc.getElementById('tabShelf').classList.toggle('active',tab==='shelf');if(tab==='shelf'){vscode.postMessage({type:'shelfList'})}else{render();vscode.postMessage({type:'refresh'})}}
   function renderShelf(entries){const el=doc.getElementById('shelfContent');el.innerHTML='';for(const entry of entries||[]){const row=doc.createElement('div');row.className='shelf-entry';const title=doc.createElement('div');title.textContent=entry.name+' · '+(entry.files||[]).length+' files';row.appendChild(title);for(const f of entry.files||[]){const file=doc.createElement('div');file.className='meta';file.textContent=f.status+' '+f.path;row.appendChild(file)}for(const action of [['Diff','shelfDiff'],['Unshelve','shelfUnshelve'],['Unshelve & Remove','shelfUnshelveRemove'],['Create Patch','shelfCreatePatch'],['Drop','shelfDrop']]){const b=doc.createElement('button');b.className='link-btn';b.textContent=t(action[1],action[0]);b.onclick=()=>vscode.postMessage({type:'shelfAction',action:action[0],id:entry.id,repoRoot:entry.repoRoot});row.appendChild(b)}el.appendChild(row)}}
@@ -767,6 +878,7 @@ const COMMIT_CLIENT_JS = `
         msgEl.value = msg.text || '';
         state.draft = msgEl.value;
       }
+      takePendingAnchor('requestHeadMessage', msg.anchor);
     } else if (msg.type === 'aiResult') {
       state.aiBusy = false;
       if (aiBtn) aiBtn.classList.remove('busy');
@@ -794,17 +906,21 @@ const COMMIT_CLIENT_JS = `
         label: m,
         onClick: () => { if (msgEl) { msgEl.value = m; state.draft = m; } },
       }));
-      showPopover(items.length ? items : [{ label: t('noHistory', 'No history') }], 30, 220);
+      showPopover(items.length ? items : [{ label: t('noHistory', 'No history') }], 30, 220, takePendingAnchor('requestHistory', msg.anchor));
     } else if (msg.type === 'amendTargets') {
-      const items = (msg.commits || []).map((c, idx) => ({
-        label: (idx === 0 ? '[HEAD] ' : '') + c.short + ' ' + c.subject,
-        onClick: () => {
-          state.amendTargetSha = idx === 0 ? '' : c.sha;
-          state.amendTargetLabel = idx === 0 ? '' : c.short;
-          updateButtons();
-        },
-      }));
-      showPopover(items, 40, 220);
+      const items = (msg.commits || []).map((c, idx) => {
+        const sha = idx === 0 ? '' : c.sha;
+        return {
+          label: (idx === 0 ? '[HEAD] ' : '') + c.short + ' ' + c.subject,
+          checked: sha === state.amendTargetSha,
+          onClick: () => {
+            state.amendTargetSha = sha;
+            state.amendTargetLabel = sha ? c.short : '';
+            updateButtons();
+          },
+        };
+      });
+      showPopover(items.length ? items : [{ label: t('noCommits', 'No commits') }], 40, 220, takePendingAnchor('requestAmendTargets', msg.anchor));
     } else if (msg.type === 'commitDone') {
       if (msgEl) msgEl.value = '';
       state.draft = '';
@@ -1013,12 +1129,12 @@ class CommitPanelProvider {
 
     if (msg.type === 'requestHistory') {
       const messages = await repo.getRecentCommitMessages(30);
-      this._view.webview.postMessage({ type: 'history', messages });
+      this._view.webview.postMessage({ type: 'history', messages, anchor: msg.anchor || null });
       return;
     }
     if (msg.type === 'requestHeadMessage') {
       const body = await repo.getCommitBody('HEAD').catch(() => '');
-      this._view.webview.postMessage({ type: 'setMessage', text: body });
+      this._view.webview.postMessage({ type: 'setMessage', text: body, anchor: msg.anchor || null });
       return;
     }
     if (msg.type === 'requestAmendTargets') {
@@ -1026,6 +1142,7 @@ class CommitPanelProvider {
       this._view.webview.postMessage({
         type: 'amendTargets',
         commits: commits.map((c) => ({ sha: c.sha, short: shortSha(c.sha), subject: c.subject })),
+        anchor: msg.anchor || null,
       });
       return;
     }
@@ -1412,7 +1529,9 @@ class CommitPanelProvider {
 
   #popover {
     display: none; position: fixed; z-index: 99;
-    min-width: 210px; max-height: 290px; overflow-y: auto;
+    box-sizing: border-box;
+    min-width: 210px; width: max-content; max-width: min(480px, calc(100vw - 12px));
+    max-height: 290px; overflow-y: auto; overflow-x: hidden;
     background: var(--vscode-menu-background);
     color: var(--vscode-menu-foreground);
     border: 1px solid var(--vscode-menu-border);
@@ -1422,6 +1541,7 @@ class CommitPanelProvider {
   }
   .pop-item {
     padding: 5px 10px; border-radius: 4px; cursor: pointer; white-space: nowrap; font-size: 12px;
+    overflow: hidden; text-overflow: ellipsis;
   }
   .pop-item:hover {
     background: var(--vscode-menu-selectionBackground);

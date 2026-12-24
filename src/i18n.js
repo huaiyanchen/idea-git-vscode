@@ -36,6 +36,7 @@ const DICT = {
     activeTag: 'Active',
     selectedFiles: '{n} selected',
     noHistory: 'No commit message history',
+    noCommits: 'No commits to amend',
 
     // Commit options menu
     secGroupBy: 'Group By',
@@ -205,6 +206,7 @@ const DICT = {
     activeTag: '当前活动',
     selectedFiles: '已选 {n} 个文件',
     noHistory: '暂无提交历史',
+    noCommits: '没有可修改的提交',
 
     // Commit options menu
     secGroupBy: '分组方式 (Group By)',
