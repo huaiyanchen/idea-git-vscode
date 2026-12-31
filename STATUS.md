@@ -21,7 +21,7 @@
 | 完整功能重构（12-02，**当前代码**） | `1.1.0` | 转为纯 JS 零依赖架构；新增多 Changelist、块级部分提交（Hunk Dialog）、独立 Push/Rebase 对话框、Before-Commit 检查、AI 生成提交信息、双语 i18n、Worktrees、补丁导入导出 |
 | 仓库整理与健壮性加固（12-09） | `1.1.0` | 初始化 Git 仓库、补齐构建/打包/单测脚本、修复竞态/XSS/缓存/超时/Smart Checkout 等 10 处问题 |
 
-## 3. 当前 `v1.1.0` 代码结构与规模
+## 3. 当前代码结构与规模（v1.1.11）
 
 - **命令数**：128 个 `ideaGit.*` 命令
 - **快捷键**：14 组 IDEA 快捷键（受 `ideaGit.useIdeaKeybindings` 控制）
@@ -37,7 +37,7 @@
 | Git 工具窗与树视图 | `src/views/branches.js`, `src/views/shelf.js`, `src/views/logView.js` | Branches 树（收藏/可更新/Worktrees）、Shelf 树（补丁导入导出）、侧栏紧凑版 Git Log |
 | 独立 UI 与编辑器增强 | `src/ui/logPanel.js`, `pushDialog.js`, `rebaseDialog.js`, `hunkDialog.js`, `blame.js`, `blobProvider.js`, `decorations.js`, `statusBar.js` | 四窗格 Git Log 标签页、Push Commits 窗口、可视化 Interactive Rebase 窗口、块级 Partial Commit 窗口、Blame (`-w -M -C`)、状态栏分支挂件 |
 | AI 能力 | `src/ai/commitMessage.js` | 根据改动 diff 调用 OpenAI 兼容接口（带超时保护）/ IDE LM / 本地启发式生成提交信息 |
-| 构建与测试 | `scripts/build.js`, `make-sample.js`, `package-vsix.py`, `test/smoke.test.js`, `test/parsers.test.js` | `src/` → `out/` 构建、样例仓生成、VSIX 打包与自动化测试 |
+| 构建与测试 | `scripts/build.js`, `scripts/run-tests.js`, `scripts/no-symlinks.js`, `scripts/make-dist.js`, `make-sample.js`, `package-vsix.py`, `test/*.test.js` | `src/` → `out/` 构建、跨平台测试入口（显式枚举测试文件）、无符号链接回归态、VSIX 打包与自动化测试（含去敏与 i18n 护栏） |
 
 ## 4. v1.1.0 IDEA Parity 改造
 
