@@ -21,7 +21,7 @@
 | 完整功能重构（12-02，**当前代码**） | `1.1.0` | 转为纯 JS 零依赖架构；新增多 Changelist、块级部分提交（Hunk Dialog）、独立 Push/Rebase 对话框、Before-Commit 检查、AI 生成提交信息、双语 i18n、Worktrees、补丁导入导出 |
 | 仓库整理与健壮性加固（12-09） | `1.1.0` | 初始化 Git 仓库、补齐构建/打包/单测脚本、修复竞态/XSS/缓存/超时/Smart Checkout 等 10 处问题 |
 
-## 3. 当前代码结构与规模（v1.1.11）
+## 3. 当前代码结构与规模（v1.1.12）
 
 - **命令数**：128 个 `ideaGit.*` 命令
 - **快捷键**：14 组 IDEA 快捷键（受 `ideaGit.useIdeaKeybindings` 控制）
@@ -173,3 +173,10 @@
 - 样式：`#popover` 改 `width: max-content; max-width: min(480px, calc(100vw - 12px))`，`.pop-item` 加 `overflow: hidden; text-overflow: ellipsis` 并保持 `white-space: nowrap`，锚定菜单项 `title`/`aria-label` 给出全文。Amend 列表用 `checked` 标出当前目标，空列表回落到新增 i18n 键 `noCommits`（中英齐备）。Options 菜单也改锚定 `btnOpts`。
 - 新增 `test/v1111.test.js`（5 项）：按钮回包携带 anchor、正下方展开、底部不足上翻到按钮上方、右侧钳制不溢出、旧回包锚点不覆盖实时矩形、Amend 目标锚定与列表渲染、样式/`Esc`/外部点击护栏、版本与 README/CHANGELOG/nls 一致性；`test/v1110.test.js` 与 `test/workbench.test.js` 的版本断言随 1.1.11 更新，`package.json` / `package-lock.json` 版本 1.1.11，CHANGELOG 顶部新增 `## 1.1.11`，README 单段更新到 1.1.11。
 - 基线说明：工作区原分支 `<owner>/fix-commit-amend-popup` 停在 `bf041f9`（早于 v1.1.1–v1.1.10），已按 owner 指定的 main（v1.1.10 = `c7a327c`）重置后重新落地本次改动。
+
+## 增量（v1.1.12，2026-12-31）
+
+- 跨平台测试与路径分派：新增 `scripts/run-tests.js` 显式发现并排序传入 `test/*.test.js`（支持 `--no-symlinks`），同时兼容 Windows cmd/PowerShell、Linux 与 Node 22；修复 `test/v1110.test.js` 在 Windows 下的路径分隔符断言；`src/util.js` 的 `normalizePathForComparison` 与 `isSameOrChildPath` 按平台显式分派 `path.win32` / `path.posix` 并补单测。
+- 全量双语国际化：将 `src/` 其余 11 个文件的用户可见中文全部迁入 `src/i18n.js`（310 对中英键，168 对 `package.nls*.json` 不变），新增 `test/i18n.test.js` 护栏拦截非注释代码行硬编码中文。
+- 公开仓库脱敏与 CI 升级：脱敏 `CHANGELOG.md`、`STATUS.md`、`test/v1110.test.js` 中的内部仓名与个人路径，新增 `test/smoke.test.js` 防泄露护栏；`.github/workflows/release.yml` 与 `docs/release-workflow.yml` 统一改用 `npm run package` 并升级至 Node 24 兼容 Actions（`checkout@v7`、`setup-node@v7`、`action-gh-release@v3`）。
+- 验证：WSL（Linux）`npm test` 221/221 通过；Windows 本机 `npm test` 213 通过 / 8 跳过 / 0 失败、`npm run test:no-symlinks` 213 通过 / 8 跳过 / 0 失败、`npm run package` 正常打包 `dist/idea-git-workbench-1.1.12.vsix`。

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.12
+
+### Fixes & Localization
+
+- Localized every remaining user-facing string across commands, dialogs (Push, Interactive Rebase, Partial Commit / Hunk), status bar, Commit/Branches views, Blame, Shelf, Git actions and AI commit generation into `src/i18n.js` (310 matching English and Simplified Chinese keys), backed by an automated guard against hardcoded CJK strings outside `src/i18n.js`.
+- Added a cross-platform Node test runner (`scripts/run-tests.js`) that discovers and passes explicit sorted test files to `node --test` (supporting `--no-symlinks`), fixing `npm test` on Windows shells and preserving Node 22 compatibility, and made `test/v1110.test.js` path assertions platform-aware.
+- Fixed explicit platform dispatch in `normalizePathForComparison` and `isSameOrChildPath` (`src/util.js`) so `linux` and `darwin` use `path.posix` while `win32` uses `path.win32`.
+- Desensitized public repository documentation and test fixtures with fictional repository names and generic workspace placeholders, backed by a smoke-test guard.
+- Updated the release workflow to build the VSIX via `npm run package` and upgraded GitHub Actions to Node 24-compatible major versions (`actions/checkout@v7`, `actions/setup-node@v7`, `softprops/action-gh-release@v3`).
+
 ## 1.1.11
 
 ### Fixes

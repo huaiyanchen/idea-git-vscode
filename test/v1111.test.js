@@ -170,7 +170,7 @@ test('release docs stay in step with package.json', () => {
   const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
   const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
 
-  assert.equal(pkg.version, '1.1.11');
+  assert.equal(pkg.version, '1.1.12');
   assert.equal(lock.version, pkg.version, 'package-lock.json follows the package version');
   assert.equal(lock.packages[''].version, pkg.version);
 
