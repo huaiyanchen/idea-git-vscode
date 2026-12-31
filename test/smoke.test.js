@@ -94,3 +94,42 @@ test('documentation version sections follow the rules (CHANGELOG strictly descen
   assert.equal(readme.length, 1, `README.md must hold exactly one version section (condensed); found ${readme.length}: ${readme.join(', ')}`);
   assert.deepEqual(readme[0], pkg.version.split('.').map(Number), `README.md version section (${readme[0]}) does not match package.json version ${pkg.version}`);
 });
+
+// The public repository must not carry the private project names or personal
+// Windows paths of whoever built it. The tokens are assembled from segments so
+// this guard never matches itself.
+const INTERNAL_NAMES = [
+  ['fine', 'do'].join(''),
+  ['hxx', '-dev'].join(''),
+  ['sell', 'std'].join(''),
+  ['order', 'center'].join(''),
+  ['timer', 'task'].join(''),
+];
+const PERSONAL_PATHS = [
+  ['d:', '\\', 'fine', 'dev'].join(''),
+  ['f:', '\\', 'my', 'dev'].join(''),
+  ['c:', '\\', 'users', '\\', 'hy', 'c'].join(''),
+  ['hy', 'c/'].join(''),
+];
+
+function scannedFiles() {
+  const files = ['README.md', 'CHANGELOG.md', 'STATUS.md'].map((name) => path.join(root, name));
+  for (const directory of ['src', 'test']) {
+    for (const entry of fs.readdirSync(path.join(root, directory), { recursive: true })) {
+      if (/\.(?:js|json)$/.test(entry)) files.push(path.join(root, directory, entry));
+    }
+  }
+  return files;
+}
+
+test('the public repository carries no internal project names or personal paths', () => {
+  const forbidden = [...INTERNAL_NAMES, ...PERSONAL_PATHS];
+  const offenders = [];
+  for (const file of scannedFiles()) {
+    const text = fs.readFileSync(file, 'utf8').toLowerCase();
+    for (const token of forbidden) {
+      if (text.includes(token)) offenders.push(`${path.relative(root, file)}: ${token}`);
+    }
+  }
+  assert.deepEqual(offenders, [], `internal names or personal paths found:\n${offenders.join('\n')}`);
+});

@@ -28,11 +28,11 @@
 ### Fixes
 
 - Same-named repositories are now told apart by the shortest suffix that keeps
-  them unique, wherever they appear: `hxx-dev-run/sellstd_service`,
-  `hxx-dev-push/sellstd_service` and `hxx-dev-switch/sellstd_service` instead
-  of six identical `sellstd_service` rows. The substitution starts at two
-  segments and only adds another leading segment for the repositories that
-  still clash, so an uncommon name such as `ordercenter` keeps its plain name.
+  them unique, wherever they appear: `env-alpha/billing-service`,
+  `env-beta/billing-service` and `env-gamma/billing-service` instead of six
+  identical `billing-service` rows. The substitution starts at two segments
+  and only adds another leading segment for the repositories that still
+  clash, so an uncommon name such as `gateway` keeps its plain name.
 - The disambiguation now reaches every entry point, not just the Log and Commit
   panels: the Branches tree, the Shelf tree, the status bar, the Push and
   Interactive Rebase dialogs, the repository picker and the Push / Pull / Fetch
