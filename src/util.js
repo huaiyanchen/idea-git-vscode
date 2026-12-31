@@ -90,6 +90,20 @@ function relativeTime(iso) {
   return formatDate(iso).slice(0, 10);
 }
 
+/**
+ * Path flavour of a named platform.
+ *
+ * The explicit platform name wins so callers (and tests) can reason about a
+ * Windows path on a Linux host and the other way round: `win32` uses the
+ * Windows rules, `linux` and `darwin` the POSIX ones, and anything else falls
+ * back to the path module of the host.
+ */
+function pathApiFor(platform) {
+  if (platform === 'win32') return path.win32;
+  if (platform === 'linux' || platform === 'darwin') return path.posix;
+  return path;
+}
+
 function normalizePathForComparison(input, platform = process.platform) {
   if (!input) return '';
   const cacheKey = `${platform}:${String(input)}`;
@@ -104,7 +118,7 @@ function normalizePathForComparison(input, platform = process.platform) {
       return cached.value;
     }
   }
-  const pathApi = platform === 'win32' ? path.win32 : path;
+  const pathApi = pathApiFor(platform);
   let value = pathApi.resolve(String(input));
   let stat = null;
   try {
@@ -121,7 +135,7 @@ function normalizePathForComparison(input, platform = process.platform) {
 }
 
 function isSameOrChildPath(parentDir, targetPath, platform = process.platform) {
-  const pathApi = platform === 'win32' ? path.win32 : path;
+  const pathApi = pathApiFor(platform);
   const parent = normalizePathForComparison(parentDir, platform);
   const target = normalizePathForComparison(targetPath, platform);
   const rel = pathApi.relative(parent, target);

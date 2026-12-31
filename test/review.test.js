@@ -547,6 +547,20 @@ test('Windows path comparisons normalize drive letter, case, spaces and Chinese 
   assert.equal(isSameOrChildPath('C:\\Work\\RepoA', 'c:\\work\\repo-ab\\file.txt', 'win32'), false);
 });
 
+test('an explicit platform selects the matching path flavour', () => {
+  // The named platform wins over the host: linux and darwin stay posix.
+  assert.equal(normalizePathForComparison('/Repo/A.txt', 'linux'), '/Repo/A.txt');
+  assert.equal(normalizePathForComparison('/Repo/A.txt', 'darwin'), '/Repo/A.txt');
+  assert.ok(isSameOrChildPath('/repo', '/repo/sub/file.txt', 'linux'));
+  assert.ok(isSameOrChildPath('/repo', '/repo', 'linux'));
+  assert.equal(isSameOrChildPath('/repo', '/repo-other/file.txt', 'linux'), false);
+  assert.ok(isSameOrChildPath('/repo', '/repo/sub/file.txt', 'darwin'));
+  assert.equal(isSameOrChildPath('/repo', '/repo-other/file.txt', 'darwin'), false);
+  // An unknown platform keeps the host path module instead of guessing.
+  assert.equal(normalizePathForComparison('some/rel/path', 'plan9'), path.resolve('some/rel/path'));
+  assert.ok(isSameOrChildPath('some/dir', path.join('some', 'dir', 'nested', 'file.txt'), 'plan9'));
+});
+
 test('path normalization refreshes when a nonexistent path becomes a symlink', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'idea-path-'));
   const target = path.join(root, 'target');
