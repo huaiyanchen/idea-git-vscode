@@ -6,7 +6,7 @@ const vscode = require('vscode');
 const actions = require('../git/actions');
 const { scanBeforeCommitIssues } = require('../git/parsers');
 const { generateCommitMessage } = require('../ai/commitMessage');
-const { getMessages, getLocale } = require('../i18n');
+const { getMessages, getLocale, t } = require('../i18n');
 const { getConfig, getNonce, normalizeRel, shortSha } = require('../util');
 const { DEFAULT_CL_ID } = require('../context');
 const shelf = require('../git/shelf');
@@ -994,9 +994,7 @@ class CommitPanelProvider {
       }
     }
     if (!ids.length) {
-      vscode.window.showWarningMessage(getLocale() === 'zh'
-        ? '该文件未出现在提交列表中（可能尚未纳入版本控制或已被忽略）。'
-        : 'This file does not appear in the commit list (untracked or ignored).');
+      vscode.window.showWarningMessage(t('fileNotInCommitList'));
       return;
     }
     this._view.show(true);
@@ -1046,7 +1044,7 @@ class CommitPanelProvider {
     }
 
     if (!targetFiles.length) {
-      vscode.window.showInformationMessage(getLocale() === 'zh' ? '当前没有可用于生成提交信息的改动。' : 'No local changes available to generate a commit message.');
+      vscode.window.showInformationMessage(t('aiNoChanges'));
       this._view?.webview.postMessage({ type: 'aiResult', text: '' });
       return;
     }
@@ -1074,14 +1072,11 @@ class CommitPanelProvider {
       this._view?.webview.postMessage({ type: 'aiResult', text: res.message, source: res.source });
 
       if (res.source === 'local') {
-        const hint = getLocale() === 'zh'
-          ? '已通过本地语义分析生成提交信息（可在设置中配置 ideaGit.ai.endpoint / apiKey 接入大模型获得更精准结果）。'
-          : 'Generated commit message via local diff analyzer (configure ideaGit.ai.endpoint & apiKey or enable an IDE LM for richer AI messages).';
-        vscode.window.showInformationMessage(hint);
+        vscode.window.showInformationMessage(t('aiLocalHint'));
       }
     } catch (err) {
       this._view?.webview.postMessage({ type: 'aiResult', text: '' });
-      vscode.window.showErrorMessage(`AI 生成提交信息失败: ${err.message}`);
+      vscode.window.showErrorMessage(t('aiFailed', { error: err.message }));
     }
   }
 
@@ -1090,9 +1085,7 @@ class CommitPanelProvider {
     try {
       await this._handleMessageInner(msg);
     } catch (err) {
-      vscode.window.showErrorMessage(getLocale() === 'zh'
-        ? `IDEA Git 操作失败：${err?.message || err}`
-        : `IDEA Git operation failed: ${err?.message || err}`);
+      vscode.window.showErrorMessage(t('operationFailed', { error: err?.message || err }));
     }
   }
 
@@ -1119,7 +1112,7 @@ class CommitPanelProvider {
     }
     if (msg.type === 'promptAuthor') {
       const val = await vscode.window.showInputBox({
-        prompt: getLocale() === 'zh' ? '指定 Commit Author（格式：Name <email@example.com>，留空恢复默认）' : 'Specify Commit Author (Name <email@example.com>, empty to reset)',
+        prompt: t('authorPrompt'),
         value: this._opts.author || '',
       });
       if (val !== undefined) { this._opts.author = val.trim(); this.refresh(true); }
@@ -1182,7 +1175,7 @@ class CommitPanelProvider {
     }
     if (msg.type === 'rollback' && msg.files?.length) {
       const ans = await vscode.window.showWarningMessage(
-        getLocale() === 'zh' ? `确认 Rollback 这 ${msg.files.length} 个文件的本地改动？` : `Rollback local changes in ${msg.files.length} file(s)?`,
+        t('rollbackFilesConfirm', { n: msg.files.length }),
         { modal: true },
         'Rollback',
         'Shelve Backup & Rollback'
@@ -1199,7 +1192,7 @@ class CommitPanelProvider {
       return;
     }
     if (msg.type === 'shelve' && msg.files?.length) {
-      const name = await vscode.window.showInputBox({ prompt: 'Shelf 名称（可选）', value: `Shelved ${msg.files.length} files` });
+      const name = await vscode.window.showInputBox({ prompt: t('shelfNamePrompt'), value: `Shelved ${msg.files.length} files` });
       if (name === undefined) return;
       for (const [r, paths] of groupByRepo(this.ctx, msg.files)) {
         const entry = await shelf.shelve(r, name, paths, true, {
@@ -1252,12 +1245,12 @@ class CommitPanelProvider {
   async _executeCommit(msg) {
     const message = (msg.message || '').trim();
     if (!message && !msg.amend) {
-      vscode.window.showWarningMessage(getLocale() === 'zh' ? '请输入提交说明（Commit Message）。' : 'Please enter a commit message.');
+      vscode.window.showWarningMessage(t('commitMessageRequired'));
       return;
     }
     const files = msg.files || [];
     if (!this._opts.stagingArea && !files.length && !msg.amend) {
-      vscode.window.showWarningMessage(getLocale() === 'zh' ? '请至少勾选一个待提交文件。' : 'Please check at least one file to commit.');
+      vscode.window.showWarningMessage(t('commitSelectFile'));
       return;
     }
 
@@ -1354,7 +1347,7 @@ class CommitPanelProvider {
       if (msg.type === 'commitAndPush' || getConfig('pushOnCommit', false)) {
         if (this.onOpenPush) this.onOpenPush();
       } else {
-        vscode.window.showInformationMessage(getLocale() === 'zh' ? '提交成功。' : 'Committed successfully.');
+        vscode.window.showInformationMessage(t('commitDone'));
       }
     } catch (err) {
       vscode.window.showErrorMessage(`Commit failed: ${err.message}`);

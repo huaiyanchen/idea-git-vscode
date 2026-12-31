@@ -6,6 +6,7 @@ const { runGit } = require('./cli');
 const { runScriptedRebase } = require('./rebaseTodo');
 const { buildPatchFromSelectedHunks } = require('./parsers');
 const { normalizeRel, getConfig } = require('../util');
+const { t } = require('../i18n');
 
 /* ──────────────────────── Staging & Working Tree ──────────────────────── */
 
@@ -75,11 +76,11 @@ async function revertCommitFile(repo, sha, relPath) {
     diff = await runGit(repo.root, ['show', '--format=', sha, '--', clean], { allowNonZero: true });
   }
   if (diff.code !== 0 || !diff.stdout.trim()) {
-    throw new Error(`无法反向撤销 ${clean}：该提交未修改此文件，或文件在此提交之后已被修改。`);
+    throw new Error(t('revertFileNotTouched', { file: clean }));
   }
   const applied = await runGit(repo.root, ['apply', '--reverse', '--whitespace=nowarn', '-'], { stdin: diff.stdout, allowNonZero: true });
   if (applied.code !== 0) {
-    throw new Error(`该文件在此提交之后已被修改，无法直接反向撤销（${clean}）。`);
+    throw new Error(t('revertFileChangedLater', { file: clean }));
   }
   await repo.refresh({ skipRefs: true, skipStashes: true });
 }
@@ -139,7 +140,7 @@ async function commitStaged(repo, { message, amend = false, noVerify = false, si
  */
 async function commitPartialHunks(repo, relPath, parsedDiff, selectedIndices, message, opts = {}) {
   const patch = buildPatchFromSelectedHunks(parsedDiff, selectedIndices);
-  if (!patch) throw new Error('没有选中任何代码块（Hunk）');
+  if (!patch) throw new Error(t('hunkNoneSelected'));
   // Ensure clean index for this file first
   if (repo.state.headOid) {
     await runGit(repo.root, ['reset', 'HEAD', '--', normalizeRel(relPath)], { allowNonZero: true });
@@ -162,7 +163,7 @@ async function undoLastCommit(repo, sha = 'HEAD') {
   const parentsRes = await runGit(repo.root, ['rev-list', '--parents', '-n', '1', sha]);
   const tokens = parentsRes.stdout.trim().split(/\s+/);
   if (tokens.length < 2) {
-    throw new Error('当前提交是初始提交（无父提交），无法执行 Undo Commit');
+    throw new Error(t('undoCommitRoot'));
   }
   await runGit(repo.root, ['reset', '--soft', `${sha}^`]);
   await repo.refresh();
@@ -200,7 +201,7 @@ async function dropCommit(repo, sha) {
 }
 
 async function squashCommits(repo, orderedShasOldestFirst, combinedMessage) {
-  if (orderedShasOldestFirst.length < 2) throw new Error('至少选择 2 个提交进行 Squash');
+  if (orderedShasOldestFirst.length < 2) throw new Error(t('squashNeedTwo'));
   const oldest = orderedShasOldestFirst[0];
   const squashSet = new Set(orderedShasOldestFirst.slice(1));
   const listRes = await runGit(repo.root, ['rev-list', '--reverse', `${oldest}~1..HEAD`], { allowNonZero: true });
@@ -240,7 +241,7 @@ async function cherryPick(repo, shas, { noCommit = false } = {}) {
 async function cherryPickFiles(repo, sha, relPaths) {
   const args = ['show', '--format=', sha, '--', ...relPaths.map(normalizeRel)];
   const diffRes = await runGit(repo.root, args);
-  if (!diffRes.stdout.trim()) throw new Error('选中的文件在该提交中无有效补丁内容');
+  if (!diffRes.stdout.trim()) throw new Error(t('cherryPickFilesNoPatch'));
   await runGit(repo.root, ['apply', '--3way', '-'], { stdin: diffRes.stdout });
   await repo.refresh({ skipRefs: true, skipStashes: true });
 }
@@ -256,7 +257,7 @@ async function revertCommit(repo, sha, { noCommit = false } = {}) {
 
 async function resetBranch(repo, sha, mode = 'mixed') {
   const valid = new Set(['soft', 'mixed', 'keep', 'hard']);
-  if (!valid.has(mode)) throw new Error(`未知的 reset 模式: ${mode}`);
+  if (!valid.has(mode)) throw new Error(t('resetUnknownMode', { mode }));
   await runGit(repo.root, ['reset', `--${mode}`, sha]);
   await repo.refresh();
 }
@@ -357,9 +358,9 @@ async function updateBranchFastForward(repo, branchName) {
     await runGit(repo.root, ['pull', '--ff-only']);
   } else {
     const refObj = repo.state.refs.local.find((b) => b.name === branchName);
-    if (!refObj || !refObj.upstream) throw new Error(`分支 ${branchName} 未设置上游分支`);
+    if (!refObj || !refObj.upstream) throw new Error(t('branchNoUpstream', { branch: branchName }));
     const slash = refObj.upstream.indexOf('/');
-    if (slash <= 0) throw new Error(`分支 ${branchName} 的上游 ${refObj.upstream} 不是远程跟踪分支`);
+    if (slash <= 0) throw new Error(t('branchUpstreamNotRemote', { branch: branchName, upstream: refObj.upstream }));
     const remote = refObj.upstream.slice(0, slash);
     const remoteBranch = refObj.upstream.slice(slash + 1);
     await runGit(repo.root, ['fetch', remote, `${remoteBranch}:${branchName}`]);

@@ -3,13 +3,14 @@
 const vscode = require('vscode');
 const actions = require('../git/actions');
 const { escapeHtml, getNonce, shortSha } = require('../util');
+const { getLocale, getMessages, t } = require('../i18n');
 
 async function openInteractiveRebaseDialog(repo, baseSha) {
   const commits = await repo.getLog({ branch: 'HEAD', maxCount: 60, graph: false });
   const idx = baseSha ? commits.findIndex((c) => c.sha === baseSha) : Math.min(commits.length - 1, 10);
   const slice = idx >= 0 ? commits.slice(0, idx + 1) : commits.slice(0, 10);
   if (!slice.length) {
-    vscode.window.showInformationMessage('没有可供交互式变基的提交。');
+    vscode.window.showInformationMessage(t('rebaseNoCommits'));
     return;
   }
 
@@ -32,7 +33,7 @@ async function openInteractiveRebaseDialog(repo, baseSha) {
   );
 
   const nonce = getNonce();
-  panel.webview.html = renderRebaseHtml(nonce, repo.displayName || repo.name, parentBase, oldestFirst);
+  panel.webview.html = renderRebaseHtml(nonce, repo.displayName || repo.name, parentBase, oldestFirst, getMessages());
 
   panel.webview.onDidReceiveMessage(async (msg) => {
     if (msg.type === 'cancel') {
@@ -42,20 +43,20 @@ async function openInteractiveRebaseDialog(repo, baseSha) {
     if (msg.type === 'start') {
       try {
         await actions.runInteractiveRebasePlan(repo, parentBase, msg.entries || [], msg.message || undefined);
-        vscode.window.showInformationMessage('交互式变基已完成。');
+        vscode.window.showInformationMessage(t('rebaseDone'));
         panel.dispose();
       } catch (err) {
-        vscode.window.showErrorMessage(`Rebase 暂停或失败（如有冲突请使用 Resolve Conflicts / Continue）: ${err.message}`);
+        vscode.window.showErrorMessage(t('rebaseFailed', { error: err.message }));
         await repo.refresh();
       }
     }
   });
 }
 
-function renderRebaseHtml(nonce, repoName, parentBase, entries) {
+function renderRebaseHtml(nonce, repoName, parentBase, entries, messages = getMessages()) {
   const dataJson = JSON.stringify(entries).replace(/</g, '\\u003c');
   return `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="${getLocale() === 'zh' ? 'zh-CN' : 'en'}">
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
@@ -78,12 +79,12 @@ function renderRebaseHtml(nonce, repoName, parentBase, entries) {
 </head>
 <body>
   <h2>Interactively Rebase Commits — ${escapeHtml(repoName)}</h2>
-  <div class="sub">Base: <code>${escapeHtml(parentBase === '--root' ? '--root' : shortSha(parentBase))}</code> · 按时间从早到晚排列，可调整顺序或选择 Pick / Reword / Squash / Fixup / Drop</div>
+  <div class="sub">Base: <code>${escapeHtml(parentBase === '--root' ? '--root' : shortSha(parentBase))}</code> · ${escapeHtml(messages.rebaseOrderHint)}</div>
   <table>
     <thead><tr><th style="width:95px">Action</th><th style="width:80px">SHA</th><th>Subject</th><th style="width:110px">Author</th><th style="width:70px">Order</th></tr></thead>
     <tbody id="rows"></tbody>
   </table>
-  <textarea id="msg" placeholder="可选：如果选择了 Reword 或 Squash，在此输入新的提交说明（留空则使用默认）"></textarea>
+  <textarea id="msg" placeholder="${escapeHtml(messages.rebaseMessagePlaceholder)}"></textarea>
   <div class="footer">
     <button class="sec" id="cancel">Cancel</button>
     <button class="primary" id="start">Start Rebasing</button>

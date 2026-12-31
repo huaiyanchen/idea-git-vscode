@@ -116,7 +116,7 @@ class IdeaBlameController {
       if (entries.length) this._blameCache.set(cacheKey, entries);
     }
     if (!entries.length) {
-      vscode.window.showInformationMessage('当前文件暂无 Git Blame 记录（可能尚未提交）。');
+      vscode.window.showInformationMessage(getMessages().blameNoRecords);
       return;
     }
     if (editor.document.isClosed) return;

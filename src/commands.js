@@ -15,7 +15,7 @@ const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const { runGit } = require('./git/cli');
 const { openSelectionHistory } = require('./ui/selectionHistory');
 const { openCompareView } = require('./ui/compareView');
-const { getLocale, getMessages } = require('./i18n');
+const { getMessages, t } = require('./i18n');
 const shelfStore = require('./git/shelf');
 
 function registerAllCommands(extCtx, services) {
@@ -54,7 +54,7 @@ function registerAllCommands(extCtx, services) {
     if (ctx.activeRepo) return ctx.activeRepo;
     const picked = await vscode.window.showQuickPick(
       ctx.repos.map((r) => ({ label: r.displayName || r.name, description: r.state.branch, detail: r.root, repo: r })),
-      { placeHolder: '选择 Git 仓库' }
+      { placeHolder: t('selectRepo') }
     );
     return picked ? picked.repo : null;
   };
@@ -142,27 +142,27 @@ function registerAllCommands(extCtx, services) {
   const doSmartCheckout = async (repo, refName, isRemote = false) => {
     try {
       await actions.checkoutRef(repo, refName, { createLocalFromRemote: isRemote });
-      vscode.window.showInformationMessage(`已切换到分支 ${refName}`);
+      vscode.window.showInformationMessage(t('switchedToBranch', { ref: refName }));
     } catch (err) {
       const msg = String(err.message || '');
       const isDirtyConflict = /overwritten by checkout|commit your changes or stash them|local changes/i.test(msg);
       if (isDirtyConflict && getConfig('smartCheckout', true)) {
         const choice = await vscode.window.showWarningMessage(
-          `本地未提交改动与目标分支 ${refName} 冲突。是否执行 IDEA Smart Checkout（自动暂存 → 切换 → 恢复）？`,
+          t('smartCheckoutConflict', { ref: refName }),
           { modal: true },
           'Smart Checkout',
-          'Force Checkout (丢弃冲突改动)'
+          t('smartCheckoutForce')
         );
         if (choice === 'Smart Checkout') {
           const res = await actions.smartCheckout(repo, refName, { createLocalFromRemote: isRemote });
           if (res.hadConflicts) {
-            vscode.window.showWarningMessage('Smart Checkout 恢复改动时产生冲突，请使用 Resolve Conflicts 处理。');
+            vscode.window.showWarningMessage(t('smartCheckoutRestoreConflicts'));
           } else {
-            vscode.window.showInformationMessage(`Smart Checkout 已完成，当前分支：${refName}`);
+            vscode.window.showInformationMessage(t('smartCheckoutDone', { ref: refName }));
           }
           return;
         }
-        if (choice === 'Force Checkout (丢弃冲突改动)') {
+        if (choice === t('smartCheckoutForce')) {
           await actions.resetBranch(repo, 'HEAD', 'hard');
           await actions.checkoutRef(repo, refName, { createLocalFromRemote: isRemote });
           return;
@@ -266,7 +266,7 @@ function registerAllCommands(extCtx, services) {
         { label: ctx.isFavoriteBranch(repo.root, b.name) ? 'Remove from Favorites' : 'Add to Favorites ★', act: 'fav' },
         ...(!picked.isRemote && !b.isCurrent ? [{ label: 'Rename…', act: 'rename' }, { label: 'Delete…', act: 'delete' }] : []),
       ],
-      { placeHolder: `分支操作：${b.name}` }
+      { placeHolder: t('branchMenuPlaceholder', { branch: b.name }) }
     );
     if (!sub) return;
     const ctxArg = { repo, branch: b };
@@ -325,13 +325,13 @@ function registerAllCommands(extCtx, services) {
   reg('ideaGit.discardAll', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
-    const ans = await vscode.window.showWarningMessage(`确认 Rollback ${repo.displayName || repo.name} 的全部本地改动？`, { modal: true }, 'Rollback All');
+    const ans = await vscode.window.showWarningMessage(t('rollbackAllConfirm', { repo: repo.displayName || repo.name }), { modal: true }, 'Rollback All');
     if (ans === 'Rollback All') await actions.discardFiles(repo, repo.state.entries);
   });
   reg('ideaGit.rollbackFile', async (arg) => {
     const f = await requireRepoForFile(arg);
     if (!f) return;
-    const ans = await vscode.window.showWarningMessage(`确认 Rollback 当前文件 ${f.relPath} 的未提交改动？`, { modal: true }, 'Rollback');
+    const ans = await vscode.window.showWarningMessage(t('rollbackFileConfirm', { file: f.relPath }), { modal: true }, 'Rollback');
     if (ans === 'Rollback') await actions.discardFiles(f.repo, [f.relPath]);
   });
 
@@ -360,7 +360,7 @@ function registerAllCommands(extCtx, services) {
     const commits = await f.repo.getLog({ filePath: f.relPath, maxCount: 30, graph: false });
     const pick = await vscode.window.showQuickPick(
       commits.map((c) => ({ label: `${shortSha(c.sha)} ${c.subject}`, description: c.authorName, sha: c.sha })),
-      { placeHolder: `选择历史版本对比：${f.relPath}` }
+      { placeHolder: t('compareRevisionPlaceholder', { file: f.relPath }) }
     );
     if (!pick) return;
     const left = makeBlobUri(f.repo.root, pick.sha, f.relPath);
@@ -406,7 +406,7 @@ function registerAllCommands(extCtx, services) {
     const uri = arg instanceof vscode.Uri ? arg : ed?.document?.uri;
     if (!uri || uri.scheme !== 'file') return;
     if (!ed || ed.selection.isEmpty) {
-      vscode.window.showInformationMessage(getLocale() === 'zh' ? '请先选择要查看历史的代码。' : 'Select some code to view its history.');
+      vscode.window.showInformationMessage(t('selectCodeForHistory'));
       return;
     }
     const f = await requireRepoForFile(arg);
@@ -414,7 +414,7 @@ function registerAllCommands(extCtx, services) {
     if (path.resolve(uri.fsPath) !== path.resolve(f.absPath)) {
       const target = await vscode.workspace.openTextDocument(uri);
       const shown = await vscode.window.showTextDocument(target);
-      vscode.window.showInformationMessage(getLocale() === 'zh' ? '已在编辑器中打开目标文件，请重新选择代码行后再执行。' : 'Opened the target file — select the lines again to view their history.');
+      vscode.window.showInformationMessage(t('historySelectionReopen'));
       void shown;
       return;
     }
@@ -461,7 +461,7 @@ function registerAllCommands(extCtx, services) {
   });
   reg('ideaGit.blameToggle', () => {
     const on = blame.toggleInline();
-    vscode.window.showInformationMessage(`行内 Git Blame 已${on ? '开启' : '关闭'}。`);
+    vscode.window.showInformationMessage(t(on ? 'blameInlineOn' : 'blameInlineOff'));
   });
   reg('ideaGit.annotateFile', async () => {
     await blame.toggleAnnotateFile(vscode.window.activeTextEditor);
@@ -488,18 +488,19 @@ function registerAllCommands(extCtx, services) {
   });
 
   reg('ideaGit.changelistNew', async () => {
-    const name = await vscode.window.showInputBox({ prompt: '新建 Changelist 名称（如 Feature A / Hotfix）' });
+    const name = await vscode.window.showInputBox({ prompt: t('changelistNamePrompt') });
     if (!name || !name.trim()) return;
-    const comment = (await vscode.window.showInputBox({ prompt: '可选说明（提交时可作为默认注释）' })) || '';
-    const active = await vscode.window.showQuickPick(['设为 Active Changelist', '仅创建（保持当前 Active）'], { placeHolder: '是否设为当前活动 Changelist？' });
-    ctx.createChangelist(name, comment, active === '设为 Active Changelist');
+    const comment = (await vscode.window.showInputBox({ prompt: t('changelistCommentPrompt') })) || '';
+    const createOnly = t('changelistCreateOnlyOption');
+    const active = await vscode.window.showQuickPick([t('changelistActiveOption'), createOnly], { placeHolder: t('changelistActiveAsk') });
+    ctx.createChangelist(name, comment, active === t('changelistActiveOption'));
     commitPanel.refresh(true);
   });
   reg('ideaGit.changelistSetActive', async () => {
     const cl = ctx.getChangelists();
     const pick = await vscode.window.showQuickPick(
-      cl.lists.map((l) => ({ label: l.name, description: l.id === cl.activeId ? '当前 Active' : l.comment, id: l.id })),
-      { placeHolder: '选择 Active Changelist' }
+      cl.lists.map((l) => ({ label: l.name, description: l.id === cl.activeId ? t('changelistActiveTag') : l.comment, id: l.id })),
+      { placeHolder: t('changelistPickActive') }
     );
     if (pick) {
       ctx.setActiveChangelist(pick.id);
@@ -514,11 +515,11 @@ function registerAllCommands(extCtx, services) {
       ...cl.lists.map((l) => ({ label: l.name, description: l.id === cl.activeId ? 'Active' : '', id: l.id })),
       { label: '$(plus) New Changelist…', id: '__NEW__' },
     ];
-    const pick = await vscode.window.showQuickPick(items, { placeHolder: `将 ${f.relPath} 移动到哪个 Changelist？` });
+    const pick = await vscode.window.showQuickPick(items, { placeHolder: t('changelistMovePlaceholder', { file: f.relPath }) });
     if (!pick) return;
     let targetId = pick.id;
     if (targetId === '__NEW__') {
-      const name = await vscode.window.showInputBox({ prompt: '新 Changelist 名称' });
+      const name = await vscode.window.showInputBox({ prompt: t('changelistNewNamePrompt') });
       if (!name || !name.trim()) return;
       targetId = ctx.createChangelist(name, '', false).id;
     }
@@ -527,9 +528,9 @@ function registerAllCommands(extCtx, services) {
   });
   reg('ideaGit.changelistRename', async () => {
     const cl = ctx.getChangelists();
-    const pick = await vscode.window.showQuickPick(cl.lists.map((l) => ({ label: l.name, id: l.id })), { placeHolder: '选择要重命名的 Changelist' });
+    const pick = await vscode.window.showQuickPick(cl.lists.map((l) => ({ label: l.name, id: l.id })), { placeHolder: t('changelistRenamePick') });
     if (!pick) return;
-    const next = await vscode.window.showInputBox({ prompt: '新名称', value: pick.label });
+    const next = await vscode.window.showInputBox({ prompt: t('changelistNewNameValue'), value: pick.label });
     if (next && next.trim()) {
       ctx.renameChangelist(pick.id, next);
       commitPanel.refresh(true);
@@ -539,10 +540,10 @@ function registerAllCommands(extCtx, services) {
     const cl = ctx.getChangelists();
     const deletable = cl.lists.filter((l) => l.id !== DEFAULT_CL_ID);
     if (!deletable.length) {
-      vscode.window.showInformationMessage('默认 Changelist 不可删除，暂无自定义 Changelist。');
+      vscode.window.showInformationMessage(t('changelistProtected'));
       return;
     }
-    const pick = await vscode.window.showQuickPick(deletable.map((l) => ({ label: l.name, id: l.id })), { placeHolder: '选择要删除的 Changelist（其文件会归回默认 Changes）' });
+    const pick = await vscode.window.showQuickPick(deletable.map((l) => ({ label: l.name, id: l.id })), { placeHolder: t('changelistDeletePick') });
     if (pick) {
       ctx.deleteChangelist(pick.id);
       commitPanel.refresh(true);
@@ -563,33 +564,33 @@ function registerAllCommands(extCtx, services) {
     const repo = await pickRepo(arg);
     if (!repo) return;
     await actions.pushRepo(repo, { setUpstreamFlag: !repo.state.upstream });
-    vscode.window.showInformationMessage(`已推送 ${repo.displayName || repo.name} (${repo.state.branch})。`);
+    vscode.window.showInformationMessage(t('pushedRepo', { repo: repo.displayName || repo.name, branch: repo.state.branch }));
   });
   reg('ideaGit.forcePush', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
     if (getConfig('confirmForcePush', true)) {
-      const ok = await vscode.window.showWarningMessage(`确认对 ${repo.state.branch} 执行 Force Push (--force-with-lease)？`, { modal: true }, 'Force Push');
+      const ok = await vscode.window.showWarningMessage(t('forcePushBranchConfirm', { branch: repo.state.branch }), { modal: true }, 'Force Push');
       if (ok !== 'Force Push') return;
     }
     await actions.pushRepo(repo, { forceWithLease: true });
-    vscode.window.showInformationMessage(`Force Push 已完成 (${repo.state.branch})。`);
+    vscode.window.showInformationMessage(t('forcePushDone', { branch: repo.state.branch }));
   });
   reg('ideaGit.pushTags', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
     await actions.pushRepo(repo, { pushTags: 'all' });
-    vscode.window.showInformationMessage('已推送所有标签。');
+    vscode.window.showInformationMessage(t('pushedTags'));
   });
   reg('ideaGit.fetch', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
     await actions.fetchRepo(repo);
-    vscode.window.showInformationMessage(`Fetch 完成：${repo.displayName || repo.name}`);
+    vscode.window.showInformationMessage(t('fetchDone', { repo: repo.displayName || repo.name }));
   });
   reg('ideaGit.fetchAllRepos', async () => {
     await Promise.all(ctx.repos.map((r) => actions.fetchRepo(r)));
-    vscode.window.showInformationMessage(`已 Fetch 全部 ${ctx.repos.length} 个仓库。`);
+    vscode.window.showInformationMessage(t('fetchAllDone', { n: ctx.repos.length }));
   });
   reg('ideaGit.pull', async (arg) => {
     const repo = await pickRepo(arg);
@@ -619,7 +620,7 @@ function registerAllCommands(extCtx, services) {
           { label: 'Merge the incoming changes into the current branch', val: 'merge' },
           { label: 'Rebase the current branch on top of the incoming changes', val: 'rebase' },
         ],
-        { placeHolder: 'Update Project (Ctrl+T) — 选择更新方式' }
+        { placeHolder: t('updateMethodPlaceholder') }
       );
       if (!pick) return;
       method = pick.val;
@@ -630,7 +631,7 @@ function registerAllCommands(extCtx, services) {
         await actions.pullRepo(r, { rebase: method === 'rebase', autostash: true });
       }
     }
-    vscode.window.showInformationMessage(`Update Project (${method}) 已完成。`);
+    vscode.window.showInformationMessage(t('updateProjectDone', { method }));
   });
 
   /* ──────────────────────── Branches, Remotes & Worktrees ──────────────────────── */
@@ -641,7 +642,7 @@ function registerAllCommands(extCtx, services) {
     let b = arg?.branch;
     if (!b) {
       const all = [...repo.state.refs.local, ...repo.state.refs.remote];
-      const pick = await vscode.window.showQuickPick(all.map((x) => ({ label: x.name, description: x.kind, branch: x })), { placeHolder: '选择要切换的分支' });
+      const pick = await vscode.window.showQuickPick(all.map((x) => ({ label: x.name, description: x.kind, branch: x })), { placeHolder: t('pickBranchCheckout') });
       if (!pick) return;
       b = pick.branch;
     }
@@ -651,16 +652,18 @@ function registerAllCommands(extCtx, services) {
     const repo = await pickRepo(arg);
     if (!repo || !arg?.branch) return;
     await actions.checkoutAndRebaseOntoCurrent(repo, arg.branch.name, arg.branch.kind === 'remote');
-    vscode.window.showInformationMessage(`已切换并变基到原分支。`);
+    vscode.window.showInformationMessage(t('checkoutRebaseDone'));
   });
   reg('ideaGit.branchCreate', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
     const startPoint = arg?.branch?.name || arg?.sha || undefined;
-    const name = await vscode.window.showInputBox({ prompt: `新建分支名称${startPoint ? ` (基于 ${startPoint})` : ''}` });
+    const name = await vscode.window.showInputBox({
+      prompt: startPoint ? t('newBranchPromptFrom', { from: startPoint }) : t('newBranchPrompt'),
+    });
     if (!name || !name.trim()) return;
     await actions.createBranch(repo, name.trim(), startPoint, true);
-    vscode.window.showInformationMessage(`已创建并切换到分支 ${name.trim()}`);
+    vscode.window.showInformationMessage(t('branchCreated', { branch: name.trim() }));
   });
   reg('ideaGit.resetHeadDialog', async (arg) => {
     const repo = await pickRepo(arg);
@@ -693,12 +696,12 @@ function registerAllCommands(extCtx, services) {
   reg('ideaGit.branchDelete', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
-    const bName = arg?.branch?.name || (await vscode.window.showQuickPick(repo.state.refs.local.filter((b) => !b.isCurrent).map((b) => b.name), { placeHolder: '选择要删除的本地分支' }));
+    const bName = arg?.branch?.name || (await vscode.window.showQuickPick(repo.state.refs.local.filter((b) => !b.isCurrent).map((b) => b.name), { placeHolder: t('pickLocalBranchDelete') }));
     if (!bName) return;
     try {
       await actions.deleteBranch(repo, bName, false);
     } catch (err) {
-      const force = await vscode.window.showWarningMessage(`分支 ${bName} 尚未完全合并，是否强制删除 (-D)？\n${err.message}`, { modal: true }, 'Force Delete');
+      const force = await vscode.window.showWarningMessage(t('branchUnmergedConfirm', { branch: bName, error: err.message }), { modal: true }, 'Force Delete');
       if (force === 'Force Delete') await actions.deleteBranch(repo, bName, true);
     }
   });
@@ -706,7 +709,7 @@ function registerAllCommands(extCtx, services) {
     const repo = await pickRepo(arg);
     if (!repo) return;
     const oldName = arg?.branch?.name || repo.state.branch;
-    const newName = await vscode.window.showInputBox({ prompt: `重命名分支 ${oldName}`, value: oldName });
+    const newName = await vscode.window.showInputBox({ prompt: t('renameBranchPrompt', { branch: oldName }), value: oldName });
     if (newName && newName.trim() && newName.trim() !== oldName) {
       await actions.renameBranch(repo, oldName, newName.trim());
     }
@@ -717,7 +720,7 @@ function registerAllCommands(extCtx, services) {
     const branch = arg?.branch || await pickBranch(repo, `Merge branch into ${repo.state.branch}`);
     if (!branch) return;
     await actions.mergeBranch(repo, branch.name);
-    vscode.window.showInformationMessage(`已将 ${branch.name} 合并进 ${repo.state.branch}`);
+    vscode.window.showInformationMessage(t('branchMerged', { branch: branch.name, into: repo.state.branch }));
   });
   reg('ideaGit.branchRebase', async (arg) => {
     const repo = await pickRepo(arg);
@@ -725,7 +728,7 @@ function registerAllCommands(extCtx, services) {
     const branch = arg?.branch || await pickBranch(repo, `Rebase ${repo.state.branch} onto`);
     if (!branch) return;
     await actions.rebaseBranch(repo, branch.name, { autostash: true });
-    vscode.window.showInformationMessage(`已将 ${repo.state.branch} 变基到 ${branch.name}`);
+    vscode.window.showInformationMessage(t('branchRebased', { branch: repo.state.branch, onto: branch.name }));
   });
   reg('ideaGit.branchPullMerge', async (arg) => {
     const repo = await pickRepo(arg);
@@ -785,7 +788,7 @@ function registerAllCommands(extCtx, services) {
     if (!repo || !arg?.branch) return;
     const files = await repo.getDiffWithWorkingTree(arg.branch.name);
     if (!files.length) {
-      vscode.window.showInformationMessage(`当前工作区与 ${arg.branch.name} 无差异。`);
+      vscode.window.showInformationMessage(t('workingTreeSameAs', { ref: arg.branch.name }));
       return;
     }
     const pick = await vscode.window.showQuickPick(
@@ -803,7 +806,7 @@ function registerAllCommands(extCtx, services) {
       );
     } else if (act) {
       await actions.getFileFromBranch(repo, arg.branch.name, pick.file.path);
-      vscode.window.showInformationMessage(`已从 ${arg.branch.name} 获取 ${pick.file.path}`);
+      vscode.window.showInformationMessage(t('fileGotFrom', { file: pick.file.path, ref: arg.branch.name }));
     }
   });
   reg('ideaGit.branchGetFile', async (arg) => {
@@ -814,25 +817,25 @@ function registerAllCommands(extCtx, services) {
     let relPath = arg?.relPath;
     if (!relPath) {
       const files = await repo.getDiffWithWorkingTree(ref);
-      const pick = await vscode.window.showQuickPick(files.map((f) => f.path), { placeHolder: `选择从 ${ref} 获取的文件` });
+      const pick = await vscode.window.showQuickPick(files.map((f) => f.path), { placeHolder: t('pickFileFromRef', { ref }) });
       if (!pick) return;
       relPath = pick;
     }
     await actions.getFileFromBranch(repo, ref, relPath);
-    vscode.window.showInformationMessage(`已从 ${ref} 获取文件 ${relPath}`);
+    vscode.window.showInformationMessage(t('fileGotFrom', { file: relPath, ref }));
   });
   reg('ideaGit.branchUpdate', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
     const name = arg?.branch?.name || repo.state.branch;
     await actions.updateBranchFastForward(repo, name);
-    vscode.window.showInformationMessage(`分支 ${name} 已快进更新。`);
+    vscode.window.showInformationMessage(t('branchFastForwarded', { branch: name }));
   });
   reg('ideaGit.branchSetUpstream', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
     const name = arg?.branch?.name || repo.state.branch;
-    const pick = await vscode.window.showQuickPick(repo.state.refs.remote.map((r) => r.name), { placeHolder: `为 ${name} 选择上游远端分支` });
+    const pick = await vscode.window.showQuickPick(repo.state.refs.remote.map((r) => r.name), { placeHolder: t('pickUpstreamBranch', { branch: name }) });
     if (pick) await actions.setUpstream(repo, name, pick);
   });
   reg('ideaGit.branchToggleFavorite', async (arg) => {
@@ -840,7 +843,7 @@ function registerAllCommands(extCtx, services) {
     if (!repo || !arg?.branch) return;
     const fav = ctx.toggleFavoriteBranch(repo.root, arg.branch.name);
     branchesProvider.refresh();
-    vscode.window.showInformationMessage(`${arg.branch.name} 已${fav ? '加入' : '移出'}收藏 ★`);
+    vscode.window.showInformationMessage(t(fav ? 'favoriteAdded' : 'favoriteRemoved', { branch: arg.branch.name }));
   });
   reg('ideaGit.branchCopyName', async (arg) => {
     if (arg?.branch?.name) await vscode.env.clipboard.writeText(arg.branch.name);
@@ -870,14 +873,14 @@ function registerAllCommands(extCtx, services) {
     );
     if (!pick) return;
     if (pick.act === 'add') {
-      const name = await vscode.window.showInputBox({ prompt: 'Remote 名称（如 upstream）' });
+      const name = await vscode.window.showInputBox({ prompt: t('remoteNamePrompt') });
       if (!name) return;
       const url = await vscode.window.showInputBox({ prompt: 'Remote URL' });
       if (url) await actions.addRemote(repo, name.trim(), url.trim());
     } else if (pick.remote) {
       const sub = await vscode.window.showQuickPick(['Edit URL…', 'Remove Remote'], { placeHolder: pick.remote.name });
       if (sub === 'Edit URL…') {
-        const url = await vscode.window.showInputBox({ prompt: '新 URL', value: pick.remote.fetchUrl });
+        const url = await vscode.window.showInputBox({ prompt: t('remoteUrlNewPrompt'), value: pick.remote.fetchUrl });
         if (url) await actions.setRemoteUrl(repo, pick.remote.name, url.trim());
       } else if (sub === 'Remove Remote') {
         await actions.removeRemote(repo, pick.remote.name);
@@ -898,16 +901,16 @@ function registerAllCommands(extCtx, services) {
     );
     if (!pick) return;
     if (pick.act === 'add') {
-      const br = await vscode.window.showInputBox({ prompt: 'Worktree 分支名（不存在将自动新建）' });
+      const br = await vscode.window.showInputBox({ prompt: t('worktreeBranchPrompt') });
       if (!br) return;
       const dir = await vscode.window.showInputBox({
-        prompt: 'Worktree 目录路径',
+        prompt: t('worktreeDirPrompt'),
         value: path.join(path.dirname(repo.root), `${repo.name}-${br.replace(/[^\w.-]/g, '-')}`),
       });
       if (!dir) return;
       const exists = repo.state.refs.local.some((b) => b.name === br.trim());
       await actions.addWorktree(repo, dir.trim(), br.trim(), !exists);
-      vscode.window.showInformationMessage(`已创建 Worktree: ${dir.trim()}`);
+      vscode.window.showInformationMessage(t('worktreeCreated', { dir: dir.trim() }));
     } else if (pick.wt) {
       const sub = await vscode.window.showQuickPick(['Open in New Window', 'Remove Worktree'], { placeHolder: pick.wt.path });
       if (sub === 'Open in New Window') {
@@ -965,53 +968,53 @@ function registerAllCommands(extCtx, services) {
     const shas = arg?.shas?.length ? arg.shas : arg?.sha ? [arg.sha] : [];
     if (!repo || !shas.length) return;
     await actions.cherryPick(repo, shas);
-    vscode.window.showInformationMessage(`Cherry-Pick 完成 (${shas.length} 个提交)。`);
+    vscode.window.showInformationMessage(t('cherryPickDone', { n: shas.length }));
   });
   reg('ideaGit.commitCherryPickNoCommit', async (arg) => {
     const repo = await pickRepo(arg);
     const shas = arg?.shas?.length ? arg.shas : arg?.sha ? [arg.sha] : [];
     if (!repo || !shas.length) return;
     await actions.cherryPick(repo, shas, { noCommit: true });
-    vscode.window.showInformationMessage('已将提交改动应用到当前 Changelist（未自动提交）。');
+    vscode.window.showInformationMessage(t('cherryPickNoCommitDone'));
   });
   reg('ideaGit.commitCherryPickFiles', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo || !arg?.sha || !arg?.paths?.length) return;
     await actions.cherryPickFiles(repo, arg.sha, arg.paths);
-    vscode.window.showInformationMessage(`已拣选 ${arg.paths.length} 个文件的改动到工作区。`);
+    vscode.window.showInformationMessage(t('cherryPickFilesDone', { n: arg.paths.length }));
   });
   reg('ideaGit.commitRevert', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo || !arg?.sha) return;
     await actions.revertCommit(repo, arg.sha);
-    vscode.window.showInformationMessage(`已 Revert 提交 ${shortSha(arg.sha)}`);
+    vscode.window.showInformationMessage(t('revertedCommit', { sha: shortSha(arg.sha) }));
   });
   reg('ideaGit.commitUndo', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
-    const ok = await vscode.window.showWarningMessage('Undo Commit 将撤回最近一次提交并将改动保留在当前 Changelist 中，确认继续？', { modal: true }, 'Undo Commit');
+    const ok = await vscode.window.showWarningMessage(t('undoCommitConfirm'), { modal: true }, 'Undo Commit');
     if (ok !== 'Undo Commit') return;
     const oldMsg = await actions.undoLastCommit(repo, arg?.sha || 'HEAD');
     commitPanel.focusCommitBox(oldMsg);
-    vscode.window.showInformationMessage('已撤回最近提交，原提交说明已恢复到 Commit 输入框。');
+    vscode.window.showInformationMessage(t('undoCommitDone'));
   });
   reg('ideaGit.commitReword', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo || !arg?.sha) return;
     const current = await repo.getCommitBody(arg.sha);
-    const next = await vscode.window.showInputBox({ prompt: `修改提交 ${shortSha(arg.sha)} 的说明 (Reword)`, value: current });
+    const next = await vscode.window.showInputBox({ prompt: t('rewordPrompt', { sha: shortSha(arg.sha) }), value: current });
     if (next && next.trim()) {
       await actions.rewordCommit(repo, arg.sha, next.trim());
-      vscode.window.showInformationMessage('提交说明已更新。');
+      vscode.window.showInformationMessage(t('rewordDone'));
     }
   });
   reg('ideaGit.commitDrop', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo || !arg?.sha) return;
-    const ok = await vscode.window.showWarningMessage(`确认从历史中 Drop 提交 ${shortSha(arg.sha)}？这会改写分支历史。`, { modal: true }, 'Drop Commit');
+    const ok = await vscode.window.showWarningMessage(t('dropCommitConfirm', { sha: shortSha(arg.sha) }), { modal: true }, 'Drop Commit');
     if (ok !== 'Drop Commit') return;
     await actions.dropCommit(repo, arg.sha);
-    vscode.window.showInformationMessage(`已删除提交 ${shortSha(arg.sha)}`);
+    vscode.window.showInformationMessage(t('dropCommitDone', { sha: shortSha(arg.sha) }));
   });
   reg('ideaGit.commitFixup', async (arg) => {
     const repo = await pickRepo(arg);
@@ -1024,10 +1027,10 @@ function registerAllCommands(extCtx, services) {
     if (!repo || shas.length < 2) return;
     const ordered = await sortShasByDate(repo, shas);
     const defaultMsg = await repo.getCommitBody(ordered[0]);
-    const msg = await vscode.window.showInputBox({ prompt: `合并 ${shas.length} 个提交 (Squash) — 输入合并后的提交说明`, value: defaultMsg });
+    const msg = await vscode.window.showInputBox({ prompt: t('squashPrompt', { n: shas.length }), value: defaultMsg });
     if (!msg || !msg.trim()) return;
     await actions.squashCommits(repo, ordered, msg.trim());
-    vscode.window.showInformationMessage(`已将 ${shas.length} 个提交合并为一条。`);
+    vscode.window.showInformationMessage(t('squashDone', { n: shas.length }));
   });
   reg('ideaGit.commitPushUpTo', async (arg) => {
     const repo = await pickRepo(arg);
@@ -1052,11 +1055,11 @@ function registerAllCommands(extCtx, services) {
     const repo = await pickRepo(arg);
     if (!repo || !arg?.sha) return;
     const typed = await vscode.window.showInputBox({
-      prompt: `危险操作：Hard Reset 将永久丢弃未提交改动！请输入当前分支名 "${repo.state.branch}" 确认`,
+      prompt: t('resetHardTypePrompt', { branch: repo.state.branch }),
     });
     if (typed === repo.state.branch) {
       await actions.resetBranch(repo, arg.sha, 'hard');
-      vscode.window.showInformationMessage(`已 Hard Reset 到 ${shortSha(arg.sha)}`);
+      vscode.window.showInformationMessage(t('resetHardDone', { sha: shortSha(arg.sha) }));
     }
   });
 
@@ -1065,9 +1068,9 @@ function registerAllCommands(extCtx, services) {
   reg('ideaGit.tagCreate', async (arg) => {
     const repo = await pickRepo(arg);
     if (!repo) return;
-    const name = await vscode.window.showInputBox({ prompt: '新标签名（如 v1.0.0）' });
+    const name = await vscode.window.showInputBox({ prompt: t('newTagPrompt') });
     if (!name || !name.trim()) return;
-    const msg = (await vscode.window.showInputBox({ prompt: '可选附注说明（留空创建轻量标签）' })) || '';
+    const msg = (await vscode.window.showInputBox({ prompt: t('newTagMessagePrompt') })) || '';
     await actions.createTag(repo, name.trim(), arg?.sha || undefined, msg.trim());
   });
   reg('ideaGit.tagDelete', async (arg) => {
@@ -1076,7 +1079,7 @@ function registerAllCommands(extCtx, services) {
     const name = arg?.branch?.name || (await vscode.window.showQuickPick(repo.state.refs.tags
           .slice()
           .sort((a, b) => tagVersionCompare(a.name, b.name))
-          .map((t) => t.name), { placeHolder: '选择要删除的标签' }));
+          .map((tag) => tag.name), { placeHolder: t('pickTagDelete') }));
     if (name) await actions.deleteTag(repo, name);
   });
   reg('ideaGit.tagCheckout', async (arg) => {
@@ -1085,7 +1088,7 @@ function registerAllCommands(extCtx, services) {
     const name = arg?.branch?.name || (await vscode.window.showQuickPick(repo.state.refs.tags
           .slice()
           .sort((a, b) => tagVersionCompare(a.name, b.name))
-          .map((t) => t.name), { placeHolder: '选择要检出的标签' }));
+          .map((tag) => tag.name), { placeHolder: t('pickTagCheckout') }));
     if (name) await doSmartCheckout(repo, name, false);
   });
 
@@ -1096,14 +1099,14 @@ function registerAllCommands(extCtx, services) {
     // the command palette always stashes the whole working tree.
     const isUri = Boolean(vscode.Uri) && arg instanceof vscode.Uri;
     const f = (arg && (isUri || (arg.repoRoot && arg.relPath))) ? await resolveActiveFile(arg) : null;
-    const msg = await vscode.window.showInputBox({ prompt: 'Stash Changes (Git Stash) — 输入描述（可选）' });
+    const msg = await vscode.window.showInputBox({ prompt: t('stashMessagePrompt') });
     if (msg === undefined) return;
     await actions.stashPush(repo, msg, f ? [f.relPath] : []);
   });
   reg('ideaGit.stashFromBranch', async (arg) => {
     const repo = await pickRepo(arg?.branch?.repoRoot ? { repoRoot: arg.branch.repoRoot } : arg);
     if (!repo) return;
-    const msg = await vscode.window.showInputBox({ prompt: 'Stash Changes (Git Stash) — 输入描述（可选）' });
+    const msg = await vscode.window.showInputBox({ prompt: t('stashMessagePrompt') });
     if (msg === undefined) return;
     // A branch belongs to a repository, so the whole working tree of that
     // repository is stashed instead of the file currently open in the editor.
@@ -1117,7 +1120,7 @@ function registerAllCommands(extCtx, services) {
   });
   reg('ideaGit.stashDrop', async (arg) => {
     if (!arg?.repo || !arg?.stash) return;
-    const ok = await vscode.window.showWarningMessage(`删除 Shelf 条目 ${arg.stash.ref}？`, { modal: true }, 'Delete');
+    const ok = await vscode.window.showWarningMessage(t('dropStashConfirm', { ref: arg.stash.ref }), { modal: true }, 'Delete');
     if (ok === 'Delete') await actions.stashDrop(arg.repo, arg.stash.ref);
   });
   reg('ideaGit.stashDiff', async (arg) => {
@@ -1145,20 +1148,21 @@ function registerAllCommands(extCtx, services) {
       stash: s,
     }));
     const items = shelfItems.length
-      ? [separator('Shelf（补丁搁置）'), ...shelfItems]
+      ? [separator(t('shelfShelfSection')), ...shelfItems]
       : [];
-    if (stashItems.length) items.push(separator('Git Stash（标准暂存）'), ...stashItems);
+    if (stashItems.length) items.push(separator(t('shelfStashSection')), ...stashItems);
     if (!items.length) {
-      vscode.window.showInformationMessage('Shelf 与 Stash 均为空。');
+      vscode.window.showInformationMessage(t('shelfEmpty'));
       return;
     }
-    const pick = await vscode.window.showQuickPick(items, { placeHolder: '选择要恢复的条目（Shelf = 补丁搁置，Stash = Git 标准暂存）' });
+    const pick = await vscode.window.showQuickPick(items, { placeHolder: t('unshelvePlaceholder') });
     if (!pick) return;
     const isSeparator = vscode.QuickPickItemKind ? pick.kind === vscode.QuickPickItemKind.Separator : false;
     if (pick.isSeparator || isSeparator) return;
-    const mode = await vscode.window.showQuickPick(['Unshelve（保留条目）', 'Unshelve 并移除条目'], { placeHolder: pick.label });
+    const removeOption = t('unshelveRemoveOption');
+    const mode = await vscode.window.showQuickPick([t('unshelveKeepOption'), removeOption], { placeHolder: pick.label });
     if (!mode) return;
-    const remove = mode.includes('移除');
+    const remove = mode === removeOption;
     if (pick.kind === 'shelf') await shelfStore.unshelve(repo, pick.entry.id, remove);
     else await actions.stashApply(repo, pick.stash.ref, remove);
   });
@@ -1172,7 +1176,7 @@ function registerAllCommands(extCtx, services) {
   });
   reg('ideaGit.shelfDrop', async (arg) => {
     if (!arg?.repo || !arg?.entry) return;
-    const ok = await vscode.window.showWarningMessage(`删除 Shelf 条目 ${arg.entry.name}？`, { modal: true }, 'Delete');
+    const ok = await vscode.window.showWarningMessage(t('dropShelfEntryConfirm', { name: arg.entry.name }), { modal: true }, 'Delete');
     if (ok === 'Delete') shelfStore.drop(arg.repo, arg.entry.id);
   });
   reg('ideaGit.shelfDiffFile', async (arg) => {
@@ -1193,7 +1197,7 @@ function registerAllCommands(extCtx, services) {
     if (!uri) return;
     const paths = (arg?.files || []).map((f) => f.relPath);
     await actions.createPatch(repo, uri.fsPath, { paths, stashRef: arg?.stash?.ref || '' });
-    vscode.window.showInformationMessage(`Patch 已导出到 ${uri.fsPath}`);
+    vscode.window.showInformationMessage(t('patchExported', { path: uri.fsPath }));
   });
   reg('ideaGit.patchApply', async (arg) => {
     const repo = await pickRepo(arg);
@@ -1201,7 +1205,7 @@ function registerAllCommands(extCtx, services) {
     const uris = await vscode.window.showOpenDialog({ canSelectMany: false, filters: { Patch: ['patch', 'diff'] } });
     if (!uris || !uris.length) return;
     await actions.applyPatch(repo, uris[0].fsPath);
-    vscode.window.showInformationMessage('Patch 已成功应用到工作区。');
+    vscode.window.showInformationMessage(t('patchApplied'));
   });
   reg('ideaGit.patchImportToShelf', async (arg) => {
     const repo = await pickRepo(arg);
@@ -1209,7 +1213,7 @@ function registerAllCommands(extCtx, services) {
     const uris = await vscode.window.showOpenDialog({ canSelectMany: false, filters: { Patch: ['patch', 'diff'] } });
     if (!uris || !uris.length) return;
     await actions.importPatchToShelf(repo, uris[0].fsPath);
-    vscode.window.showInformationMessage('Patch 已导入到 Shelf。');
+    vscode.window.showInformationMessage(t('patchImported'));
   });
 
   /* ──────────────────────── Rebase / Merge / Conflicts ──────────────────────── */
@@ -1230,10 +1234,10 @@ function registerAllCommands(extCtx, services) {
     if (!repo) return;
     const op = repo.state.operation;
     if (op === 'none') {
-      vscode.window.showInformationMessage('当前没有进行中的 Rebase / Merge / Cherry-Pick 操作。');
+      vscode.window.showInformationMessage(t('noOperationInProgress'));
       return;
     }
-    const pick = await vscode.window.showQuickPick(['Continue', 'Skip', 'Abort', 'Resolve Conflicts…'], { placeHolder: `当前操作：${op}` });
+    const pick = await vscode.window.showQuickPick(['Continue', 'Skip', 'Abort', 'Resolve Conflicts…'], { placeHolder: t('operationPlaceholder', { op }) });
     if (pick === 'Continue') await actions.continueOperation(repo);
     else if (pick === 'Skip') await actions.skipOperation(repo);
     else if (pick === 'Abort') await actions.abortOperation(repo);

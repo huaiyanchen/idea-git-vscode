@@ -2,15 +2,13 @@
 
 const path = require('path');
 const { getConfig } = require('../util');
-const { getLocale } = require('../i18n');
+const { getLocale, getMessages, t } = require('../i18n');
 
 const MAX_DIFF_CHARS = 12000;
 
 function buildPrompt(diffText, fileList, lang) {
-  const isZh = lang === 'zh';
-  const langRule = isZh
-    ? '请使用简体中文编写提交说明（类型前缀保持英文 Conventional Commits，如 feat/fix/refactor/docs/chore/style/test）。'
-    : 'Write the commit message in concise English using Conventional Commits format (feat/fix/refactor/docs/chore/style/test).';
+  const locale = lang === 'zh' ? 'zh' : 'en';
+  const langRule = t(lang === 'zh' ? 'aiLangRuleZh' : 'aiLangRuleEn', null, locale);
 
   const summaryFiles = fileList.map((f) => `- [${f.status || 'M'}] ${f.relPath || f.path}`).join('\n');
   const trimmedDiff = (diffText || '').slice(0, MAX_DIFF_CHARS);
@@ -122,14 +120,14 @@ async function tryVscodeLm(prompt) {
  * Tier 3: Zero-network local heuristic Conventional Commit generator from diff & file metadata.
  */
 function generateHeuristicCommitMessage(fileList, diffText, lang) {
-  const isZh = lang === 'zh';
+  const locale = lang === 'zh' ? 'zh' : 'en';
   const files = (fileList || []).map((f) => ({
     path: f.relPath || f.path || '',
     status: f.untracked ? 'A' : (f.status || 'M'),
   }));
 
   if (!files.length) {
-    return isZh ? 'chore: 更新工作区改动' : 'chore: update workspace changes';
+    return getMessages(locale).aiChoreNoFiles;
   }
 
   // Infer Conventional Commit type
@@ -164,25 +162,16 @@ function generateHeuristicCommitMessage(fileList, diffText, lang) {
 
   const names = (arr) => arr.slice(0, 3).map((f) => path.basename(f.path)).join(', ') + (arr.length > 3 ? ` +${arr.length - 3}` : '');
 
-  let subject = '';
-  if (isZh) {
-    const parts = [];
-    if (added.length) parts.push(`新增 ${names(added)}`);
-    if (modified.length) parts.push(`更新 ${names(modified)}`);
-    if (deleted.length) parts.push(`移除 ${names(deleted)}`);
-    subject = `${type}${scope}: ${parts.join('，')}`;
-  } else {
-    const parts = [];
-    if (added.length) parts.push(`add ${names(added)}`);
-    if (modified.length) parts.push(`update ${names(modified)}`);
-    if (deleted.length) parts.push(`remove ${names(deleted)}`);
-    subject = `${type}${scope}: ${parts.join(', ')}`;
-  }
+  const parts = [];
+  if (added.length) parts.push(t('aiAdd', { names: names(added) }, locale));
+  if (modified.length) parts.push(t('aiUpdate', { names: names(modified) }, locale));
+  if (deleted.length) parts.push(t('aiRemove', { names: names(deleted) }, locale));
+  const subject = `${type}${scope}: ${parts.join(t('aiSubjectJoiner', null, locale))}`;
 
   if (files.length <= 2) return subject;
 
   const bullets = files.slice(0, 6).map((f) => `- [${f.status}] ${f.path}`);
-  if (files.length > 6) bullets.push(isZh ? `- 以及其余 ${files.length - 6} 个文件` : `- and ${files.length - 6} more files`);
+  if (files.length > 6) bullets.push(t('aiMoreFiles', { n: files.length - 6 }, locale));
   return `${subject}\n\n${bullets.join('\n')}`;
 }
 

@@ -4,6 +4,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { runGit } = require('./cli');
+const { t } = require('../i18n');
 
 const EMPTY_TREE_SHA = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
@@ -179,7 +180,7 @@ async function unshelve(repo, id, remove = false) {
     }
   }
   if (failures.length) {
-    throw new Error(`无法应用搁置补丁 ${entry.name || entry.id}：${failures.join('; ')}`);
+    throw new Error(t('shelfApplyFailed', { name: entry.name || entry.id, details: failures.join('; ') }));
   }
   if (remove) drop(repo, id);
   await repo.refresh({ skipRefs: true, skipStashes: true });

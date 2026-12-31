@@ -3,11 +3,12 @@
 const vscode = require('vscode');
 const actions = require('../git/actions');
 const { escapeHtml, getNonce } = require('../util');
+const { getLocale, getMessages, t } = require('../i18n');
 
 async function openPartialCommitDialog(repo, relPath) {
   const parsed = await repo.getFileHunks(relPath);
   if (!parsed.hunks.length) {
-    vscode.window.showInformationMessage(`${relPath} 没有可按块提交的工作区修改（未跟踪文件请先 Add 或整文件提交）。`);
+    vscode.window.showInformationMessage(t('hunkNoChanges', { file: relPath }));
     return;
   }
 
@@ -19,7 +20,7 @@ async function openPartialCommitDialog(repo, relPath) {
   );
 
   const nonce = getNonce();
-  panel.webview.html = renderHunkHtml(nonce, relPath, parsed.hunks);
+  panel.webview.html = renderHunkHtml(nonce, relPath, parsed.hunks, getMessages());
 
   panel.webview.onDidReceiveMessage(async (msg) => {
     if (msg.type === 'cancel') {
@@ -30,25 +31,25 @@ async function openPartialCommitDialog(repo, relPath) {
       const selected = msg.selected || [];
       const message = (msg.message || '').trim();
       if (!selected.length) {
-        vscode.window.showWarningMessage('请至少勾选一个代码块（Hunk）。');
+        vscode.window.showWarningMessage(t('hunkNoneSelected'));
         return;
       }
       if (!message) {
-        vscode.window.showWarningMessage('请输入提交说明。');
+        vscode.window.showWarningMessage(t('hunkMessageRequired'));
         return;
       }
       try {
         await actions.commitPartialHunks(repo, relPath, parsed, selected, message);
-        vscode.window.showInformationMessage(`已完成块级提交：${selected.length}/${parsed.hunks.length} 个代码块。`);
+        vscode.window.showInformationMessage(t('hunkCommitDone', { committed: selected.length, total: parsed.hunks.length }));
         panel.dispose();
       } catch (err) {
-        vscode.window.showErrorMessage(`块级提交失败: ${err.message}`);
+        vscode.window.showErrorMessage(t('hunkCommitFailed', { error: err.message }));
       }
     }
   });
 }
 
-function renderHunkHtml(nonce, relPath, hunks) {
+function renderHunkHtml(nonce, relPath, hunks, messages = getMessages()) {
   const hunksHtml = hunks
     .map((h) => {
       const codeLines = h.lines
@@ -68,7 +69,7 @@ function renderHunkHtml(nonce, relPath, hunks) {
     .join('');
 
   return `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="${getLocale() === 'zh' ? 'zh-CN' : 'en'}">
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
@@ -91,7 +92,7 @@ function renderHunkHtml(nonce, relPath, hunks) {
 <body>
   <h2>Partial / Chunk Commit — ${escapeHtml(relPath)}</h2>
   ${hunksHtml}
-  <textarea id="msg" placeholder="输入提交说明 (Ctrl+Enter 提交)…"></textarea>
+  <textarea id="msg" placeholder="${escapeHtml(messages.hunkMessagePlaceholder)}"></textarea>
   <div class="footer">
     <button class="sec" id="cancel">Cancel</button>
     <button class="primary" id="commit">Commit Selected Chunks</button>

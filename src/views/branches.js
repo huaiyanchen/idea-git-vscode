@@ -2,6 +2,7 @@
 
 const vscode = require('vscode');
 const { tagVersionCompare } = require('../ui/logModel');
+const { t } = require('../i18n');
 
 class BranchesTreeProvider {
   constructor(ctx) {
@@ -90,9 +91,9 @@ class BranchesTreeProvider {
   _repoTooltip(repo) {
     const st = repo.state || {};
     const lines = [repo.root];
-    lines.push(`当前分支: ${st.branch || '(no branch)'}`);
-    if (st.upstream) lines.push(`上游分支: ${st.upstream}`);
-    lines.push(`落后 ${st.behind || 0} / 领先 ${st.ahead || 0}（按上次 fetch 计）`);
+    lines.push(t('branchTooltipCurrent', { branch: st.branch || '(no branch)' }));
+    if (st.upstream) lines.push(t('branchTooltipUpstream', { upstream: st.upstream }));
+    lines.push(t('branchTooltipSync', { behind: st.behind || 0, ahead: st.ahead || 0 }));
     return lines.join('\n');
   }
 
@@ -139,14 +140,14 @@ class BranchesTreeProvider {
   _branchItem(repo, b) {
     const fav = this.ctx.isFavoriteBranch(repo.root, b.name) ? '★ ' : '';
     const badges = [];
-    if (b.behind > 0) badges.push(`↓${b.behind} 可更新`);
-    if (b.ahead > 0) badges.push(`↑${b.ahead} 待推送`);
-    if (b.gone) badges.push('远端已删');
+    if (b.behind > 0) badges.push(t('branchBadgeBehind', { n: b.behind }));
+    if (b.ahead > 0) badges.push(t('branchBadgeAhead', { n: b.ahead }));
+    if (b.gone) badges.push(t('branchBadgeGone'));
 
     const label = `${fav}${b.name}`;
     const item = new vscode.TreeItem(label, vscode.TreeItemCollapsibleState.None);
     item.description = [badges.join(' '), b.isCurrent ? 'HEAD' : ''].filter(Boolean).join(' · ');
-    item.tooltip = `${b.name}${b.upstream ? ` → ${b.upstream}` : ''}\n落后 ${b.behind} / 领先 ${b.ahead}（按上次 fetch 计）\n${b.subject || ''}`;
+    item.tooltip = `${b.name}${b.upstream ? ` → ${b.upstream}` : ''}\n${t('branchTooltipSync', { behind: b.behind, ahead: b.ahead })}\n${b.subject || ''}`;
 
     if (b.behind > 0) {
       item.iconPath = new vscode.ThemeIcon('cloud-download', new vscode.ThemeColor('charts.blue'));

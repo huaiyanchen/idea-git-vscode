@@ -3,6 +3,7 @@
 const vscode = require('vscode');
 const actions = require('../git/actions');
 const { escapeHtml, getNonce, shortSha, formatDate } = require('../util');
+const { getLocale, getMessages, t } = require('../i18n');
 
 /**
  * Collect the outgoing commits of every repository.
@@ -48,14 +49,14 @@ async function collectPushPayloads(repos) {
 async function openPushDialog(ctx, targetRepo = null, targetSha = '') {
   const repos = targetRepo ? [targetRepo] : ctx.repos;
   if (!repos.length) {
-    vscode.window.showInformationMessage('当前工作区没有 Git 仓库。');
+    vscode.window.showInformationMessage(getMessages().noRepoInWorkspace);
     return;
   }
 
   const { payloads: repoPayloads, failures } = await collectPushPayloads(repos);
   if (failures.length) {
     const summary = failures.map((f) => `${f.name}: ${f.error}`).join('; ');
-    vscode.window.showWarningMessage(`读取待推送提交失败（${failures.length} 个仓库）：${summary}`);
+    vscode.window.showWarningMessage(t('pushLoadFailed', { n: failures.length, summary }));
   }
 
   const panel = vscode.window.createWebviewPanel(
@@ -80,7 +81,7 @@ async function openPushDialog(ctx, targetRepo = null, targetSha = '') {
 
       if (forceWithLease) {
         const ok = await vscode.window.showWarningMessage(
-          '确认执行 Force Push (--force-with-lease)？这会改写远端分支历史。',
+          t('forcePushGenericConfirm'),
           { modal: true },
           'Force Push'
         );
@@ -99,21 +100,26 @@ async function openPushDialog(ctx, targetRepo = null, targetSha = '') {
           });
           pushed++;
         } catch (err) {
-          vscode.window.showErrorMessage(`Push ${r.displayName || r.name} 失败: ${err.message}`);
+          vscode.window.showErrorMessage(t('pushRepoFailed', { repo: r.displayName || r.name, error: err.message }));
         }
       }
       if (pushed > 0) {
-        vscode.window.showInformationMessage(`已推送 ${pushed} 个仓库${forceWithLease ? ' (Force with Lease)' : ''}。`);
+        vscode.window.showInformationMessage(t('pushedRepos', { n: pushed, force: forceWithLease ? t('pushForceSuffix') : '' }));
       }
       panel.dispose();
     }
   });
 }
 
-function renderPushHtml(nonce, repoPayloads, targetSha) {
-  const dataJson = JSON.stringify({ repos: repoPayloads, targetSha }).replace(/</g, '\\u003c');
+function renderPushHtml(nonce, repoPayloads, targetSha, messages = getMessages()) {
+  const i18n = {
+    errorPrefix: messages.pushErrorPrefix,
+    upToDate: messages.pushUpToDate,
+    newBranch: messages.pushNewBranch,
+  };
+  const dataJson = JSON.stringify({ repos: repoPayloads, targetSha, i18n }).replace(/</g, '\\u003c');
   return `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="${getLocale() === 'zh' ? 'zh-CN' : 'en'}">
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}';">
@@ -145,7 +151,7 @@ function renderPushHtml(nonce, repoPayloads, targetSha) {
     <label><input type="checkbox" id="force"> Force Push (--force-with-lease)</label>
     <label>Push tags:
       <select id="tags">
-        <option value="">不推送标签</option>
+        <option value="">${escapeHtml(messages.pushTagsNoneOption)}</option>
         <option value="current">Current Branch (--follow-tags)</option>
         <option value="all">All (--tags)</option>
       </select>
@@ -189,12 +195,12 @@ function renderPushHtml(nonce, repoPayloads, targetSha) {
     if (r.error) {
       const em = document.createElement('div');
       em.className = 'error';
-      em.textContent = '读取待推送提交失败: ' + r.error;
+      em.textContent = DATA.i18n.errorPrefix + r.error;
       box.appendChild(em);
     } else if (!r.commits.length) {
       const em = document.createElement('div');
       em.className = 'empty';
-      em.textContent = r.hasUpstream ? '没有待推送的提交（Everything up-to-date）' : '新分支（将自动设置上游并推送）';
+      em.textContent = r.hasUpstream ? DATA.i18n.upToDate : DATA.i18n.newBranch;
       box.appendChild(em);
     } else {
       for (const c of r.commits) {
